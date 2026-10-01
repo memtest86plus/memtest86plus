@@ -138,7 +138,7 @@ void heap_init(void)
 #if defined(__i386__) || defined (__x86_64__)
     uintptr_t low_memory_heap = PAGE_C(1, MB);
     uintptr_t heap_limit = PAGE_C(4,GB);
-#elif defined(__loongarch_lp64)
+#elif defined(__loongarch_lp64) || defined(__powerpc64__)
     uintptr_t low_memory_heap = PAGE_C(256, MB);
     uintptr_t heap_limit = PAGE_C(4,GB);
 #elif defined(__aarch64__)
@@ -190,7 +190,7 @@ void heap_init(void)
         }
     }
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__powerpc64__)
     // There is no low-memory addressing constraint on this architecture, so
     // if no segment small enough for the low-memory heap was found (RAM is
     // typically one big contiguous region), just use the high-memory heap.

@@ -28,7 +28,12 @@
  * 1024 bytes proved too small for the error reporting path; the canary in
  * system/cpulocal.c turns any future overrun into a visible report.
  */
+#if defined(__powerpc64__)
+/* The PowerPC ABI has larger stack frames (a 32 byte minimum, plus up to 18 saved registers). */
+#define AP_STACK_SIZE	4096
+#else
 #define AP_STACK_SIZE	2048
+#endif
 
 #define	STACKS_SIZE	(BSP_STACK_SIZE + MAX_APS * AP_STACK_SIZE)
 
@@ -51,6 +56,17 @@
 
 #define LOW_LOAD_ADDR	0x00010000	/* The low  load address for the main program */
 #define HIGH_LOAD_ADDR	0x00100000	/* The high load address for the main program */
+
+/*
+ * The alignment required for the load address of the main program. On PowerPC
+ * the program image contains address translation tables that must be aligned
+ * to their size.
+ */
+#if defined(__powerpc64__)
+#define LOAD_ADDR_ALIGN	0x10000
+#else
+#define LOAD_ADDR_ALIGN	0x1000
+#endif
 
 #define SETUP_SECS	7		/* Size of the 16-bit setup code in sectors */
 
@@ -106,13 +122,22 @@ extern uintptr_t boot_params_addr;
 
 extern uint8_t	ap_trampoline[];
 
-#if defined(__loongarch_lp64) || defined(__aarch64__)
+#if defined(__loongarch_lp64) || defined(__aarch64__) || defined(__powerpc64__)
 extern uintptr_t ap_startup_addr;
 #else
 extern uint32_t	ap_startup_addr;
 #endif
 
 extern uint8_t	ap_trampoline_end[];
+
+#if defined(__powerpc64__)
+/*
+ * The hardware ID of each CPU, indexed by CPU number. The firmware passes an
+ * AP only its hardware ID, so the startup code uses this to find the CPU number.
+ */
+extern uint32_t	ap_hw_id_table[];
+extern uint32_t	ap_hw_id_count;
+#endif
 
 extern uint8_t	_stacks[];
 

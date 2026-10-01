@@ -52,6 +52,28 @@
 #define __MEMRW_FLUSH_INSTRUCTIONS(bitwidth) \
     "str" __MEMRW_SUFFIX_##bitwidth##BIT " %" __MEMRW_REG_##bitwidth##BIT "1, %0; dsb sy"
 
+#elif defined(__powerpc64__)
+
+// Use the indexed forms of the load and store instructions with a "Z" memory
+// operand (printed by %y as "0,rb" or "ra,rb"), which are valid for any
+// address the compiler may generate.
+#define __MEMRW_SUFFIX_8BIT  "b"
+#define __MEMRW_SUFFIX_16BIT "h"
+#define __MEMRW_SUFFIX_32BIT "w"
+#define __MEMRW_SUFFIX_64BIT "d"
+#define __MEMRW_MEM_CONSTRAINT "Z"
+#define __MEMRW_LOAD_8BIT   "lbzx"
+#define __MEMRW_LOAD_16BIT  "lhzx"
+#define __MEMRW_LOAD_32BIT  "lwzx"
+#define __MEMRW_LOAD_64BIT  "ldx"
+#define __MEMRW_READ_INSTRUCTIONS(bitwidth)  __MEMRW_LOAD_##bitwidth##BIT " %0, %y1"
+#define __MEMRW_WRITE_INSTRUCTIONS(bitwidth) "st" __MEMRW_SUFFIX_##bitwidth##BIT "x %1, %y0"
+#define __MEMRW_FLUSH_INSTRUCTIONS(bitwidth) "st" __MEMRW_SUFFIX_##bitwidth##BIT "x %1, %y0; sync"
+
+#endif
+
+#ifndef __MEMRW_MEM_CONSTRAINT
+#define __MEMRW_MEM_CONSTRAINT "m"
 #endif
 
 #define __MEMRW_READ_FUNC(bitwidth) \
@@ -61,7 +83,7 @@ static inline uint##bitwidth##_t read##bitwidth(const volatile uint##bitwidth##_
     __asm__ __volatile__( \
         __MEMRW_READ_INSTRUCTIONS(bitwidth) \
         : "=r" (val) \
-        : "m" (*ptr) \
+        : __MEMRW_MEM_CONSTRAINT (*ptr) \
         : "memory" \
     ); \
     return val; \
@@ -73,7 +95,7 @@ static inline void write##bitwidth(const volatile uint##bitwidth##_t *ptr, uint#
     __asm__ __volatile__( \
        __MEMRW_WRITE_INSTRUCTIONS(bitwidth) \
         : \
-        : "m" (*ptr), \
+        : __MEMRW_MEM_CONSTRAINT (*ptr), \
           "r" (val) \
         : "memory" \
     ); \
@@ -85,7 +107,7 @@ static inline void flush##bitwidth(const volatile uint##bitwidth##_t *ptr, uint#
     __asm__ __volatile__( \
        __MEMRW_FLUSH_INSTRUCTIONS(bitwidth) \
         : \
-        : "m" (*ptr), \
+        : __MEMRW_MEM_CONSTRAINT (*ptr), \
           "r" (val) \
         : "memory" \
     ); \

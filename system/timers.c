@@ -23,6 +23,10 @@
 #include "registers.h"
 #endif
 
+#if defined(__powerpc64__)
+#include "fdtsetup.h"
+#endif
+
 //------------------------------------------------------------------------------
 // Constants
 //------------------------------------------------------------------------------
@@ -173,6 +177,15 @@ static void correct_tsc(void)
     if (cpu_clk_mhz <= ticks_per_msec / 1000) {
         cpu_clk_mhz = 0;
     }
+}
+#elif defined(__powerpc64__)
+static void correct_tsc(void)
+{
+    // The timebase frequency and the CPU clock frequency are both given by
+    // the device tree. get_tsc() returns the timebase count, so all time
+    // calculations must use the timebase frequency.
+    clks_per_msec = fdt_platform.timebase_hz / 1000;
+    cpu_clk_mhz   = fdt_platform.cpu_clock_hz / 1000000;
 }
 #endif
 

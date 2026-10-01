@@ -88,6 +88,16 @@ static inline uint64_t get_tsc(void)
 
     return count * (clks_per_msec / timer_freq_khz);
 }
+#elif defined(__powerpc64__)
+static inline uint64_t get_tsc(void)
+{
+    // The timebase runs at a constant frequency (given by the device tree),
+    // and clks_per_msec is set to the number of timebase ticks per millisecond,
+    // so no scaling is needed.
+    uint64_t count;
+    __asm__ __volatile__ ("mfspr %0, 268" : "=r" (count));  // SPRN_TB
+    return count;
+}
 #endif
 
 #endif // TSC_H
