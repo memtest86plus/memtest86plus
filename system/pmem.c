@@ -206,6 +206,7 @@ static void init_pm_map(const e820_entry_t e820_map[], int e820_entries)
             uint64_t start = e820_map[i].addr;
             uint64_t end   = start + e820_map[i].size;
 
+#if !defined(__powerpc64__)
             // Don't ever use memory between 640KB and 1024KB
             if (start > RESERVED_MEM_START && start < RESERVED_MEM_END) {
                 if (end < RESERVED_MEM_END) {
@@ -216,6 +217,7 @@ static void init_pm_map(const e820_entry_t e820_map[], int e820_entries)
             if (end > RESERVED_MEM_START && end < RESERVED_MEM_END) {
                 end = RESERVED_MEM_START;
             }
+#endif
 
             pm_map[pm_map_size].start = (start + PAGE_SIZE - 1) >> PAGE_SHIFT;
             pm_map[pm_map_size].end   = end >> PAGE_SHIFT;

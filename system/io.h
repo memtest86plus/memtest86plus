@@ -202,9 +202,9 @@ __OUT(l, "w");
 #define outl(val,port) __outl(val,port)
 #define inl(port) __inl(port)
 
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__powerpc64__)
 
-// There is no port-mapped I/O on ARM64. These stubs make legacy device
+// There is no port-mapped I/O on ARM64, nor (directly) on PowerPC. These stubs make legacy device
 // probes (PS/2 keyboard, port-mapped UARTs, PIT) fail gracefully.
 
 #include <stdint.h>

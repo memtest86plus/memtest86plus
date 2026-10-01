@@ -42,6 +42,14 @@ static inline void cpu_pause (void)
 {
     __asm__ __volatile__ ("yield");
 }
+#elif defined(__powerpc64__)
+/**
+ * PowerPC CPU pause: drop to low SMT priority, then restore medium priority.
+ */
+static inline void cpu_pause (void)
+{
+    __asm__ __volatile__ ("or 1,1,1; or 2,2,2");
+}
 #endif
 
 /**
@@ -53,7 +61,7 @@ static inline void spin_wait(spinlock_t *lock)
         while (*lock) {
 #if defined(__x86_64) || defined(__i386__)
             __builtin_ia32_pause();
-#elif defined (__loongarch_lp64) || defined(__aarch64__)
+#elif defined (__loongarch_lp64) || defined(__aarch64__) || defined(__powerpc64__)
             cpu_pause();
 #endif
         }
@@ -70,7 +78,7 @@ static inline void spin_lock(spinlock_t *lock)
             do {
 #if defined(__x86_64) || defined(__i386__)
                 __builtin_ia32_pause();
-#elif defined (__loongarch_lp64) || defined(__aarch64__)
+#elif defined (__loongarch_lp64) || defined(__aarch64__) || defined(__powerpc64__)
                 cpu_pause();
 #endif
             } while (*lock);

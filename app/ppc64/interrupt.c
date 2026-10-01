@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-2.0
+//
+// The C part of the PowerPC (ppc64le) exception handler. The exception
+// vectors are at fixed addresses at the start of memory, so we install a
+// small stub at each one that jumps to the assembler part of the handler in
+// boot/ppc64/startup.S. That saves the interrupted context in a trap_regs
+// struct on the stack and calls interrupt(). We don't use interrupts on this
+// architecture (waiting CPUs poll), so every exception that gets here is
+// reported as fatal.
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "cache.h"
+#include "hwctrl.h"
+#include "keyboard.h"
+#include "screen.h"
+#include "serial.h"
+#include "smp.h"
+
+#include "config.h"
+#include "display.h"
+
+#include "registers.h"
+
+#include "interrupt.h"
+
+//------------------------------------------------------------------------------
+// Types
+//------------------------------------------------------------------------------
+
+// Match the context frame layout in boot/ppc64/startup.S.
+
+struct trap_regs {
+    uint64_t    r[32];
+    uint64_t    lr;
+    uint64_t    ctr;
+    uint64_t    cr;
+    uint64_t    xer;
+    uint64_t    srr0;
+    uint64_t    srr1;
+    uint64_t    hsrr0;
+    uint64_t    hsrr1;
+    uint64_t    dar;
+    uint64_t    dsisr;
+    uint64_t    hdar;
+    uint64_t    hdsisr;
+    uint64_t    vec;
+    uint64_t    pad;
+};
+
+//------------------------------------------------------------------------------
+// Constants
+//------------------------------------------------------------------------------
+
+// The exception vectors occupy this range of (real) addresses. The closest
+// are 0x20 bytes apart, so install a stub at every such step.
+
+#define VECTORS_START       0x0100
+#define VECTORS_END         0x1800
+#define VECTOR_SPACING      0x20
+
+// The address of the assembler part of the handler is stored here, just
+// above the vectors, where the stubs can load it with an absolute address.
+// This must lie within the low memory reserved by system/ppc64/fdtsetup.c.
+
+#define HANDLER_SLOT        0x1900
+
+// Instruction encodings for the stubs.
+
+#define SPR_FIELD(spr)      ((((spr) & 0x1F) << 16) | (((spr) >> 5) << 11))
+
+#define INSN_MTSPR(spr, rs) (0x7C0003A6 | ((rs) << 21) | SPR_FIELD(spr))
+#define INSN_MFSPR(rt, spr) (0x7C0002A6 | ((rt) << 21) | SPR_FIELD(spr))
+#define INSN_LD_ABS(rt, d)  (0xE8000000 | ((rt) << 21) | (d))   // ld rt, d(0)
+#define INSN_LI(rt, value)  (0x38000000 | ((rt) << 21) | (value))
+#define INSN_BLR            0x4E800020
+
+//------------------------------------------------------------------------------
+// Private Functions
+//------------------------------------------------------------------------------
+
+static const char *vector_name(uint64_t vec)
+{
+    switch (vec) {
+      case 0x100: return "System reset";
+      case 0x200: return "Machine check";
+      case 0x300: return "Data storage";
+      case 0x380: return "Data segment";
+      case 0x400: return "Instruction storage";
+      case 0x480: return "Instruction segment";
+      case 0x500: return "External";
+      case 0x600: return "Alignment";
+      case 0x700: return "Program";
+      case 0x800: return "FP unavailable";
+      case 0x900: return "Decrementer";
+      case 0x980: return "HV decrementer";
+      case 0xC00: return "System call";
+      case 0xD00: return "Trace";
+      case 0xE00: return "HV data storage";
+      case 0xE20: return "HV instruction storage";
+      case 0xE40: return "HV emulation assist";
+      case 0xE60: return "HV maintenance";
+      case 0xF20: return "Vector unavailable";
+      case 0xF40: return "VSX unavailable";
+      case 0xF60: return "Facility unavailable";
+      case 0xF80: return "HV facility unavailable";
+      default:    return "Other";
+    }
+}
+
+// Returns true if the exception at the given vector saves its state in the
+// hypervisor save/restore registers.
+static bool uses_hsrr(uint64_t vec)
+{
+    return vec == 0x980 || (vec >= 0xE00 && vec < 0xF00) || vec == 0xF80;
+}
+
+//------------------------------------------------------------------------------
+// Public Functions
+//------------------------------------------------------------------------------
+
+// Defined in boot/ppc64/startup.S.
+extern uint8_t exception_common[];
+
+// Called by the startup code on the boot CPU, on first entry and after each
+// program relocation (as the handler has then moved).
+void install_exception_vectors(void)
+{
+    *(volatile uint64_t *)HANDLER_SLOT = (uintptr_t)exception_common;
+
+    for (uintptr_t vec = VECTORS_START; vec < VECTORS_END; vec += VECTOR_SPACING) {
+        volatile uint32_t *stub = (volatile uint32_t *)vec;
+
+        // Pass the interrupted r1 in SPRG0, the interrupted LR in SPRG1, and
+        // the vector address in r1.
+        stub[0] = INSN_MTSPR(SPR_SPRG0, 1);
+        stub[1] = INSN_MFSPR(1, SPR_LR);
+        stub[2] = INSN_MTSPR(SPR_SPRG1, 1);
+        stub[3] = INSN_LD_ABS(1, HANDLER_SLOT);
+        stub[4] = INSN_MTSPR(SPR_LR, 1);
+        stub[5] = INSN_LI(1, vec);
+        stub[6] = INSN_BLR;
+    }
+
+    cache_sync_code_range((void *)VECTORS_START, (void *)VECTORS_END);
+}
+
+void interrupt(struct trap_regs *trap_regs)
+{
+    // Don't wait for the error mutex: it may be held by a stopped CPU, or by
+    // this very CPU if the interrupt was taken inside the error reporting path.
+    // Never released: holding the UI lock keeps NUMA teams off the dump.
+    spin_trylock(error_mutex);
+    spin_trylock(ui_mutex);
+
+    bool hv = uses_hsrr(trap_regs->vec);
+    uint64_t pc    = hv ? trap_regs->hsrr0  : trap_regs->srr0;
+    uint64_t msr   = hv ? trap_regs->hsrr1  : trap_regs->srr1;
+    uint64_t dar   = hv ? trap_regs->hdar   : trap_regs->dar;
+    uint64_t dsisr = hv ? trap_regs->hdsisr : trap_regs->dsisr;
+
+    clear_message_area();
+
+    display_pinned_message(0, 0, "Unexpected exception on CPU %i", smp_my_cpu_num());
+    display_pinned_message(2, 0, "Type: %s (%x)", vector_name(trap_regs->vec), (uintptr_t)trap_regs->vec);
+    display_pinned_message(3, 0, "  PC: %016x", (uintptr_t)pc);
+    display_pinned_message(4, 0, " MSR: %016x", (uintptr_t)msr);
+    display_pinned_message(5, 0, " DAR: %016x", (uintptr_t)dar);
+    display_pinned_message(6, 0, "DSISR %016x", (uintptr_t)dsisr);
+    display_pinned_message(7, 0, "  CR: %016x", (uintptr_t)trap_regs->cr);
+    display_pinned_message(8, 0, " CTR: %016x", (uintptr_t)trap_regs->ctr);
+
+    display_pinned_message(3, 25,  "LR: %016x", (uintptr_t)trap_regs->lr);
+    display_pinned_message(4, 25,  "R1: %016x", (uintptr_t)trap_regs->r[1]);
+    display_pinned_message(5, 25,  "R2: %016x", (uintptr_t)trap_regs->r[2]);
+    display_pinned_message(6, 25,  "R3: %016x", (uintptr_t)trap_regs->r[3]);
+    display_pinned_message(7, 25,  "R4: %016x", (uintptr_t)trap_regs->r[4]);
+    display_pinned_message(8, 25,  "R5: %016x", (uintptr_t)trap_regs->r[5]);
+    display_pinned_message(9, 25,  "R6: %016x", (uintptr_t)trap_regs->r[6]);
+    display_pinned_message(10, 25, "R7: %016x", (uintptr_t)trap_regs->r[7]);
+    display_pinned_message(11, 25, "R8: %016x", (uintptr_t)trap_regs->r[8]);
+    display_pinned_message(12, 25, "R9: %016x", (uintptr_t)trap_regs->r[9]);
+    display_pinned_message(13, 25, "R0: %016x", (uintptr_t)trap_regs->r[0]);
+
+    if (trap_regs->vec == 0x200) {
+        // The usual cause, given what we are doing. DAR is only meaningful
+        // if the fault was detected on a data access.
+        display_pinned_message(10, 0, "Hardware fault, possibly");
+        display_pinned_message(11, 0, "uncorrectable memory");
+        display_pinned_message(12, 0, "error near DAR");
+    }
+
+    display_pinned_message(0, 50, "Stack:");
+    for (int i = 0; i < 12; i++) {
+        uintptr_t addr = trap_regs->r[1] + sizeof(uint64_t)*(11 - i);
+        uint64_t data = *(uint64_t *)addr;
+        display_pinned_message(1 + i, 50, "%012x %016x", addr, (uintptr_t)data);
+    }
+
+    clear_screen_region(ROW_FOOTER, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
+    prints(ROW_FOOTER, 0, "Press any key to reboot...");
+
+    // The firmware console is the only display on this architecture, and
+    // nothing else will update it now.
+    if (enable_tty || enable_tty_log) {
+        tty_full_redraw();
+    }
+
+    while (get_key() == 0) { }
+    reboot();
+}

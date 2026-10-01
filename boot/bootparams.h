@@ -116,8 +116,9 @@ typedef struct {
  */
 static inline uintptr_t get_cmd_line_ptr(const boot_params_t *boot_params)
 {
-#if defined(__aarch64__)
-    // Only set by efi_setup(), which may place the boot params above 4GB.
+#if defined(__aarch64__) || defined(__powerpc64__)
+    // Only set by efi_setup(), which may place the boot params above 4GB
+    // (or, on PowerPC, by fdt_setup(), where the image may be loaded anywhere).
     return boot_params->cmd_line_ptr | (uintptr_t)boot_params->ext_cmd_line_ptr << 32;
 #else
     return boot_params->cmd_line_ptr;

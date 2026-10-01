@@ -27,6 +27,10 @@
 #include "mmio.h"
 #endif
 
+#ifdef __powerpc64__
+#include "opal.h"
+#endif
+
 #define MMIO_UART_SPAN  0x20    // highest register offset we access, rounded up
 
 static struct serial_port console_serial;
@@ -120,6 +124,14 @@ static void serial_echo_print(const char *p)
         return;
     }
 
+#ifdef __powerpc64__
+    if (port->is_opal) {
+        // The firmware console takes a whole string at a time.
+        opal_console_write_string(p);
+        return;
+    }
+#endif
+
     /* Now, do each character */
     while (*p) {
         /* Send the character out. */
@@ -173,6 +185,10 @@ void tty_init(void)
 #elif defined(__aarch64__)
     console_serial.base_addr    = map_region(tty_address, 0x1000, false);
     console_serial.is_pl011     = tty_pl011;
+#elif defined(__powerpc64__)
+    // The only console is the one provided by the firmware (OPAL).
+    console_serial.base_addr    = 0;
+    console_serial.is_opal      = true;
 #else
     console_serial.base_addr    = map_region(tty_address, MMIO_UART_SPAN, false);
 #endif
@@ -194,9 +210,9 @@ void tty_init(void)
         console_serial.refclk       = UART_REF_CLK_IO;
     }
 
-    if (console_serial.is_pl011) {
-        // The PL011 has already been configured by the firmware; just use
-        // it as-is.
+    if (console_serial.is_pl011 || console_serial.is_opal) {
+        // The PL011 has already been configured by the firmware, and the
+        // OPAL console is managed by the firmware; just use them as-is.
         if (enable_tty) {
             tty_clear_screen();
             tty_disable_cursor();
@@ -334,6 +350,17 @@ char tty_get_char(int max_wait_frames)
         if (console_serial.is_pl011) {
             if (!(mmio_read32((uint32_t *)(console_serial.base_addr + PL011_FR)) & PL011_FR_RXFE)) {
                 return mmio_read32((uint32_t *)(console_serial.base_addr + PL011_DR)) & 0xFF;
+            }
+            usleep(10);
+            wait_time -= 10;
+            continue;
+        }
+#endif
+#ifdef __powerpc64__
+        if (console_serial.is_opal) {
+            int ch = opal_console_read_char();
+            if (ch >= 0) {
+                return (char)ch;
             }
             usleep(10);
             wait_time -= 10;

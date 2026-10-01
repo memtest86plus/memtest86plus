@@ -25,6 +25,11 @@
 #include "psci.h"
 #endif
 
+#if defined(__powerpc64__)
+#include "fdtsetup.h"
+#include "opal.h"
+#endif
+
 #include "acpi.h"
 #include "boot.h"
 #include "macros.h"
@@ -367,7 +372,7 @@ typedef struct __attribute__((packed)) {
 // Private Variables
 //------------------------------------------------------------------------------
 
-#if !defined(__aarch64__)
+#if !defined(__aarch64__) && !defined(__powerpc64__)
 static apic_register_t   *apic = NULL;
 #endif
 
@@ -399,7 +404,7 @@ static uintptr_t         smp_heap_page = 0;
 
 static uintptr_t         alloc_addr = 0;
 
-#if !defined(__aarch64__)
+#if !defined(__aarch64__) && !defined(__powerpc64__)
 static bool              apic_x2apic = false;
 #endif
 
@@ -423,7 +428,7 @@ bool    smp_topology_too_large = false;
 // Private Functions
 //------------------------------------------------------------------------------
 
-#if !defined(__aarch64__)
+#if !defined(__aarch64__) && !defined(__powerpc64__)
 static int my_apic_id(void)
 {
 #if defined(__i386__) || defined(__x86_64__)
@@ -734,7 +739,7 @@ static bool find_cpus_in_madt(void)
         tab_entry_ptr += entry_header->length;
     }
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__powerpc64__)
     // There is no memory-mapped local interrupt controller to map.
     (void)apic_addr;
     (void)found_cpus;
@@ -1083,7 +1088,7 @@ static bool parse_slit(uintptr_t slit_addr)
 }
 #endif
 
-#if !defined(__aarch64__)
+#if !defined(__aarch64__) && !defined(__powerpc64__)
 static inline void send_ipi(int apic_id, int trigger __attribute__((unused)), int level __attribute__((unused)), int mode, uint8_t vector)
 {
 #if defined(__i386__) || defined(__x86_64__)
@@ -1139,7 +1144,7 @@ static bool send_ipi_and_wait(int apic_id, int trigger, int level, int mode, uin
     return true;
 #endif
 }
-#endif // !defined(__aarch64__)
+#endif // !defined(__aarch64__) && !defined(__powerpc64__)
 
 #if defined(__i386__) || defined(__x86_64__)
 static uint32_t read_apic_esr(bool is_p5)
@@ -1227,6 +1232,36 @@ static bool start_cpu(int cpu_num)
     int64_t status = psci_cpu_on(cpu_num_to_apic_id[cpu_num], (uintptr_t)ap_startup_addr, cpu_num);
 
     return (status == PSCI_RET_SUCCESS);
+}
+#elif defined(__powerpc64__)
+// On OpenPOWER machines the CPUs are listed in the device tree rather than in
+// the MADT. The boot code has already collected their hardware IDs (PIRs),
+// with the boot CPU first.
+static void find_cpus_in_fdt(void)
+{
+    int found_cpus = 0;
+    for (int i = 0; i < fdt_platform.num_cpus && found_cpus < MAX_CPUS; i++) {
+        if (!apic_id_already_listed(fdt_platform.cpu_hw_id[i], found_cpus)) {
+            cpu_num_to_apic_id[found_cpus++] = fdt_platform.cpu_hw_id[i];
+        }
+    }
+    if (found_cpus > 0) {
+        num_available_cpus = found_cpus;
+    }
+}
+
+static bool start_cpu(int cpu_num)
+{
+    // The firmware starts the AP at startup64 in big-endian real mode with
+    // only its hardware ID in r3. The startup code looks that ID up in
+    // ap_hw_id_table to find its CPU number.
+    uint32_t hw_id = cpu_num_to_apic_id[cpu_num];
+
+    uint8_t status = OPAL_THREAD_UNAVAILABLE;
+    if (opal_query_cpu_status(hw_id, &status) != OPAL_SUCCESS || status != OPAL_THREAD_INACTIVE) {
+        return false;
+    }
+    return opal_start_cpu(hw_id, (uintptr_t)ap_startup_addr) == OPAL_SUCCESS;
 }
 #endif
 
@@ -1370,6 +1405,10 @@ void smp_init(bool smp_enable)
         if (apic != NULL || apic_x2apic) {
             verify_bsp_is_cpu0();
         }
+#elif defined(__powerpc64__)
+        if (!find_cpus_in_madt()) {
+            find_cpus_in_fdt();
+        }
 #else
         find_cpus_in_madt();
 #endif
@@ -1400,7 +1439,7 @@ void smp_init(bool smp_enable)
 
 #if defined(__i386__) || defined(__x86_64__)
     alloc_addr = HEAP_BASE_ADDR + (ap_trampoline_end - ap_trampoline);
-#elif defined(__loongarch_lp64) || defined(__aarch64__)
+#elif defined(__loongarch_lp64) || defined(__aarch64__) || defined(__powerpc64__)
     alloc_addr = HEAP_BASE_ADDR;
 #endif
 }
@@ -1423,6 +1462,15 @@ int smp_start(cpu_state_t cpu_state[MAX_CPUS])
     // The APs boot with MMU and caches off, so make the (possibly relocated)
     // program image visible at the point of coherency before waking them.
     cache_clean_range(_start, _end);
+#elif defined(__powerpc64__)
+    ap_startup_addr = (uintptr_t)startup64;
+
+    // Tell the startup code which CPU number belongs to each hardware ID.
+    for (cpu_num = 0; cpu_num < num_available_cpus; cpu_num++) {
+        ap_hw_id_table[cpu_num] = cpu_num_to_apic_id[cpu_num];
+    }
+    ap_hw_id_count = num_available_cpus;
+    __sync_synchronize();
 #endif
 
     cpu_state[0] = CPU_STATE_RUNNING;  // we don't support disabling the boot CPU
@@ -1471,6 +1519,10 @@ void smp_send_nmi(int cpu_num __attribute__((unused)))
     // so waking more CPUs than necessary is harmless. The DSB ensures the flag
     // update is visible before the event, or the wakeup could be missed.
     __asm__ __volatile__ ("dsb ish; sev" ::: "memory");
+#elif defined(__powerpc64__)
+    // Waiting CPUs poll their wakeup flag, so just make sure the flag update
+    // is visible to them.
+    __asm__ __volatile__ ("sync" ::: "memory");
 #else
 #if defined(__i386__) || defined(__x86_64__)
     while (apic_read(APIC_REG_ICRLO) & APIC_ICR_BUSY) {
@@ -1486,6 +1538,12 @@ int smp_my_cpu_num(void)
 #if defined(__aarch64__)
     // Our CPU number was stored in TPIDR_EL1 by the startup code.
     return (int)read_sysreg(tpidr_el1);
+#elif defined(__powerpc64__)
+    // Our CPU number was stored in r13 by the startup code. That register is
+    // reserved (-ffixed-r13), so the compiler never uses it.
+    uint64_t cpu_num;
+    __asm__ __volatile__ ("mr %0, 13" : "=r" (cpu_num));
+    return (int)cpu_num;
 #else
     if (num_available_cpus <= 1) return 0;
 

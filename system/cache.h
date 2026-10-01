@@ -79,6 +79,31 @@ static inline void cache_sync_code_range(const void *start, const void *end)
 }
 #endif
 
+#ifdef __powerpc64__
+#include <stdint.h>
+
+/**
+ * Makes newly written code in the given range visible to instruction fetch,
+ * which is not guaranteed to be coherent with the data caches on this
+ * architecture. Each CPU must still execute an isync before executing the
+ * new code. The step is no larger than the smallest cache block size of any
+ * supported CPU, so no block is missed.
+ */
+static inline void cache_sync_code_range(const void *start, const void *end)
+{
+    const uintptr_t step = 32;
+
+    for (uintptr_t addr = (uintptr_t)start & ~(step - 1); addr < (uintptr_t)end; addr += step) {
+        __asm__ __volatile__ ("dcbst 0, %0" : : "r" (addr) : "memory");
+    }
+    __asm__ __volatile__ ("sync" ::: "memory");
+    for (uintptr_t addr = (uintptr_t)start & ~(step - 1); addr < (uintptr_t)end; addr += step) {
+        __asm__ __volatile__ ("icbi 0, %0" : : "r" (addr) : "memory");
+    }
+    __asm__ __volatile__ ("sync; isync" ::: "memory");
+}
+#endif
+
 /**
  * Disable the CPU caches.
  */
@@ -258,6 +283,10 @@ static inline void cache_flush(void)
     }
 
     __asm__ __volatile__ ("dsb sy; isb" ::: "memory");
+#elif defined(__powerpc64__)
+    // There is no way to flush the whole cache hierarchy on this architecture
+    // (only individual blocks, with dcbf), so just order the pending stores.
+    __asm__ __volatile__ ("sync" ::: "memory");
 #endif
 }
 
@@ -298,6 +327,8 @@ static inline void mem_barrier(void)
     __asm__ __volatile__ ("dbar 0" : : : "memory");
 #elif defined(__aarch64__)
     __asm__ __volatile__ ("dsb ish" : : : "memory");
+#elif defined(__powerpc64__)
+    __asm__ __volatile__ ("sync" : : : "memory");
 #endif
 }
 
@@ -313,6 +344,8 @@ static inline void load_fence(void)
     __asm__ __volatile__ ("dbar 0" : : : "memory");
 #elif defined(__aarch64__)
     __asm__ __volatile__ ("dsb ld" : : : "memory");
+#elif defined(__powerpc64__)
+    __asm__ __volatile__ ("lwsync; isync" : : : "memory");
 #endif
 }
 

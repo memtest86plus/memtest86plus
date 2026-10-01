@@ -24,6 +24,8 @@ static inline void assert(int expr)
         __asm__ __volatile__ ("break 0");
 #elif defined(__aarch64__)
         __asm__ __volatile__ ("brk #0");
+#elif defined(__powerpc64__)
+        __asm__ __volatile__ ("trap");
 #endif
     }
 }

@@ -109,6 +109,19 @@ int test_mov_inv_fixed(int my_cpu, int iterations, testword_t pattern1, testword
                 : "memory", "cc"
             );
             p = pe;
+#elif defined(__powerpc64__)
+            uint64_t length = pe - p + 1;
+            testword_t *dst = p - 1;    // stdu pre-increments
+            __asm__  __volatile__ ("\t"
+                "mtctr %1            \n\t"
+                "0:                  \n\t"
+                "stdu %2, 8(%0)      \n\t"
+                "bdnz 0b             \n\t"
+                : "+b" (dst)
+                : "r" (length), "r" (pattern1)
+                : "ctr", "memory"
+            );
+            p = pe;
 #endif
 #else
             do {
