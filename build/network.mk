@@ -15,6 +15,9 @@ ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)),)
   $(error Unavailable NET_DRIVERS: $(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)))
 endif
 NET_OBJS :=
+ifeq ($(NETWORK),1)
+  NET_OBJS += system/net/pci.o system/net/registry.o
+endif
 INC_DIRS += -I. -I../../system/net
 CFLAGS += -include network_config.h
 ifneq ($(filter aarch64 loongarch64,$(NET_ARCH)),)
