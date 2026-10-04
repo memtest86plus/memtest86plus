@@ -88,6 +88,9 @@ extern bool err_banner_redraw;
 
 void config_init(void);
 
+/* Recount testable pages after permanent allocations; physical capacity is unchanged. */
+void config_refresh_memory_counts(void);
+
 void config_menu(bool initial);
 
 void initial_config(void);

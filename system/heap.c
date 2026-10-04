@@ -55,11 +55,15 @@ static uintptr_t    runtime_end      = 0;
 
 static size_t num_pages(size_t size)
 {
-    return (size + PAGE_SIZE - 1) >> PAGE_SHIFT;
+    return size > SIZE_MAX - (PAGE_SIZE - 1) ? 0 : (size + PAGE_SIZE - 1) >> PAGE_SHIFT;
 }
 
 uintptr_t heap_alloc(heap_type_t heap_id, size_t size, uintptr_t alignment)
 {
+    if (heap_id < 0 || heap_id >= HEAP_TYPE_LAST || !size
+        || !alignment || (alignment & (alignment - 1))) return 0;
+    size_t pages = num_pages(size);
+    if (!pages) return 0;
     const heap_t * heap = &heaps[heap_id];
     if (heap->segment < 0) {
         return 0;
@@ -67,10 +71,10 @@ uintptr_t heap_alloc(heap_type_t heap_id, size_t size, uintptr_t alignment)
     bool runtime = (heap_id == HEAP_TYPE_LM_1) && runtime_reserved;
     uintptr_t top   = runtime ? runtime_top   : pm_map[heap->segment].end;
     uintptr_t floor = runtime ? runtime_floor : heap->start;
-    if (num_pages(size) > top - floor) {
+    if (top < floor || pages > top - floor) {
         return 0;
     }
-    uintptr_t addr = top - num_pages(size);
+    uintptr_t addr = top - pages;
     addr &= ~((alignment - 1) >> PAGE_SHIFT);
     if (addr < floor) {
         return 0;
@@ -155,7 +159,9 @@ void heap_init(void)
     } else {
         heap_limit = pm_map[0].start + PAGE_C(4,GB);
     }
+#endif
 
+#if defined(__aarch64__) || defined(__loongarch_lp64)
     // If a memory segment straddles the heap limit, split it at the limit, so
     // the scan below can assign a heap even when RAM is one contiguous region.
     for (int i = 0; i < pm_map_size; i++) {

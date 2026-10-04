@@ -57,6 +57,9 @@ typedef struct {
     char        creator_revision[4];
 } rsdt_header_t;
 
+#define ACPI_HEADER_SIZE sizeof(rsdt_header_t)
+#define ACPI_MAX_TABLE_LEN 65536
+
 /**
  * The search step that located the ACPI RSDP (for debug).
  */

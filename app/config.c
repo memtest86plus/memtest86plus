@@ -460,6 +460,11 @@ static void update_num_pages_to_test(void)
     }
 }
 
+void config_refresh_memory_counts(void)
+{
+    update_num_pages_to_test();
+}
+
 static void clear_popup_row(int row)
 {
     clear_screen_region(row, POP_C, row, POP_LAST_C);
