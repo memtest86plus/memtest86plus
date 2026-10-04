@@ -21,6 +21,7 @@
 #include "spinlock.h"
 
 #include "vmem.h"
+#include "net/net.h"
 
 //------------------------------------------------------------------------------
 // Constants
@@ -140,6 +141,9 @@ bool vmem_prepare_execution_contexts(int requested_contexts)
 
 uintptr_t map_region(uintptr_t base_addr, size_t size, bool only_for_startup)
 {
+    if (size && !net_mmio_range_present(base_addr, size)) {
+        return 0;
+    }
     uintptr_t last_addr = base_addr + size - 1;
     // Check if the requested region is permanently mapped. If it is only needed during startup,
     // this includes the region we will eventually use for the memory test window.
@@ -153,7 +157,7 @@ uintptr_t map_region(uintptr_t base_addr, size_t size, bool only_for_startup)
     uintptr_t curr_virt_page  = first_virt_page;
     uintptr_t curr_phys_page  = first_phys_page;
     while (curr_virt_page < device_pages_used && curr_phys_page <= last_phys_page) {
-        uintptr_t mapped_phys_page = pd3[curr_virt_page++] >> VM_PAGE_SHIFT;
+        uintptr_t mapped_phys_page = net_mmio_base(pd3[curr_virt_page++]) >> VM_PAGE_SHIFT;
         if (mapped_phys_page == curr_phys_page) {
             curr_phys_page++;
         } else {
@@ -162,9 +166,23 @@ uintptr_t map_region(uintptr_t base_addr, size_t size, bool only_for_startup)
         }
     }
     // If not, map it. Note that this will extend a partial match at the end of the current map.
-    while (curr_phys_page <= last_phys_page) {
-        if (device_pages_used == MAX_REGION_PAGES) return 0;
-        pd3[device_pages_used++] = (curr_phys_page++ << VM_PAGE_SHIFT) + 0x83;
+    if (curr_phys_page <= last_phys_page) {
+        uintptr_t pages = last_phys_page - curr_phys_page + 1;
+        if (pages > MAX_REGION_PAGES - device_pages_used) {
+            return 0;
+        }
+        /* Precompute every new PDE before advancing device_pages_used so an
+         * absent mapping cannot leave a partially extended device window. */
+        for (uintptr_t page = curr_phys_page; page <= last_phys_page; page++) {
+            uint64_t physical = (uint64_t)page << VM_PAGE_SHIFT;
+            if (!(net_mmio_pde(physical, physical | 0x83) & 0x1)) {
+                return 0;
+            }
+        }
+        while (curr_phys_page <= last_phys_page) {
+            uint64_t physical = (uint64_t)curr_phys_page++ << VM_PAGE_SHIFT;
+            pd3[device_pages_used++] = net_mmio_pde(physical, physical | 0x83);
+        }
     }
     // Reload the PDBR to flush any remnants of the old mapping.
     load_pdbr();
@@ -197,7 +215,6 @@ bool map_window(int context_id, uintptr_t start_page)
          // for PAE and no long mode (ie. 32 bit CPU).
         return false;
     }
-
     if (context_id >= num_contexts) {
         // No window PD was prepared for this context.
         return false;
@@ -208,7 +225,8 @@ bool map_window(int context_id, uintptr_t start_page)
         // Compute the page table entries.
         uint64_t *context_win_pd = window_pd(context_id);
         for (int i = 0; i < 512; i++) {
-            context_win_pd[i] = ((uint64_t)window << 30) + (i << VM_PAGE_SHIFT) + 0x83;
+            uint64_t physical = ((uint64_t)window << 30) + (i << VM_PAGE_SHIFT);
+            context_win_pd[i] = net_mmio_pde(physical, physical | 0x83);
         }
         mapped_window[context_id] = window;
     }

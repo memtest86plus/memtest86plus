@@ -584,24 +584,33 @@ pdp:
 # Page Directory Table is used (no page tables).
 
 	.align	4096
+	.globl	pd_tables
 	.globl	pd0
+pd_tables:
 pd0:
 	ptes512	0x0000000000000000, 0x0000000000000083
 
-	.align	4096
 	.globl	pd1
 pd1:
 	ptes512	0x0000000040000000, 0x0000000000000083
 
-	.align	4096
 	.globl	pd2
 pd2:
 	ptes512	0x0000000080000000, 0x0000000000000083
 
-	.align	4096
 	.globl	pd3
 pd3:
 	ptes512	0x00000000C0000000, 0x0000000000000083
+
+	.if (pd1 - pd_tables) != 0x1000
+	.error "pd1 is not contiguous with pd_tables"
+	.endif
+	.if (pd2 - pd_tables) != 0x2000
+	.error "pd2 is not contiguous with pd_tables"
+	.endif
+	.if (pd3 - pd_tables) != 0x3000
+	.error "pd3 is not contiguous with pd_tables"
+	.endif
 
 	.previous
 

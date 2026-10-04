@@ -2,7 +2,7 @@ CC ?= cc
 CFLAGS ?= -O1 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wshadow -fno-builtin -DNET_HOSTED -DCONFIG_NETWORKING=1
 CPPFLAGS += -I../../system/net -I.
-TESTS := test_pci test_resources test_dma
+TESTS := test_pci test_resources test_dma test_mmio
 .PHONY: all check clean
 all: $(TESTS)
 check: all
@@ -17,4 +17,7 @@ test_resources: test_resources.c ../../system/net/pci.c ../../system/net/memory.
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
 
 test_dma: test_dma.c ../../system/net/dma.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
+
+test_mmio: test_mmio.c ../../system/net/mmio.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@

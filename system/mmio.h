@@ -54,8 +54,14 @@
 
 #define __MMIORW_READ_WRITE_CLOBBER "memory"
 
+#elif defined(__i386__) || defined(__x86_64__)
+
+#define __MMIORW_X86 1
+#define __MMIORW_READ_WRITE_CLOBBER "memory"
+
 #endif
 
+#ifndef __MMIORW_X86
 #define __MMIORW_READ_FUNC(bitwidth) \
 static inline uint##bitwidth##_t mmio_read##bitwidth(const volatile uint##bitwidth##_t *ptr) \
 { \
@@ -114,5 +120,33 @@ __MMIORW_WRITE_FUNC(32)
  * Writes val to the 64-bit memory IO location pointed to by ptr.
  */
 __MMIORW_WRITE_FUNC(64)
+
+#else /* __MMIORW_X86 */
+
+#define __MMIORW_X86_READ_FUNC(bitwidth) \
+static inline uint##bitwidth##_t mmio_read##bitwidth(const volatile uint##bitwidth##_t *ptr) \
+{ \
+    uint##bitwidth##_t val = *ptr; \
+    __asm__ __volatile__ ("" ::: __MMIORW_READ_WRITE_CLOBBER); \
+    return val; \
+}
+
+#define __MMIORW_X86_WRITE_FUNC(bitwidth) \
+static inline void mmio_write##bitwidth(const volatile uint##bitwidth##_t *ptr, uint##bitwidth##_t val) \
+{ \
+    __asm__ __volatile__ ("" ::: __MMIORW_READ_WRITE_CLOBBER); \
+    *(volatile uint##bitwidth##_t *)ptr = val; \
+}
+
+__MMIORW_X86_READ_FUNC(8)
+__MMIORW_X86_READ_FUNC(16)
+__MMIORW_X86_READ_FUNC(32)
+__MMIORW_X86_READ_FUNC(64)
+__MMIORW_X86_WRITE_FUNC(8)
+__MMIORW_X86_WRITE_FUNC(16)
+__MMIORW_X86_WRITE_FUNC(32)
+__MMIORW_X86_WRITE_FUNC(64)
+
+#endif /* __MMIORW_X86 */
 
 #endif // MMIO_H

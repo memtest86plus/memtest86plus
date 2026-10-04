@@ -97,6 +97,7 @@ extern uint64_t	pml4[];
 
 extern uint64_t	pdp[];
 
+extern uint64_t	pd_tables[4][512];
 extern uint64_t	pd0[];
 extern uint64_t	pd1[];
 extern uint64_t	pd2[];

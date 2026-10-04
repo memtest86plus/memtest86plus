@@ -935,6 +935,7 @@ void main(void)
     } else {
         my_cpu = smp_my_cpu_num();
     }
+    net_reconnect();
     if (init_state < 2) {
         cache_on();
         if (my_cpu == 0) {

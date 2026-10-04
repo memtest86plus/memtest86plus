@@ -21,6 +21,7 @@
 #define MSR_IA32_PLATFORM_INFO          0xce
 #define MSR_IA32_MCG_CAP                0x179
 #define MSR_IA32_MCG_CTL                0x17b
+#define MSR_IA32_PAT                    0x277
 #define MSR_IA32_PERF_STATUS            0x198
 #define MSR_IA32_THERM_STATUS           0x19c
 #define MSR_IA32_TEMPERATURE_TARGET     0x1a2

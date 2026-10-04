@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "../mmio.h"
+
 #ifdef NET_HOSTED
 
 uint32_t net_read32(uintptr_t address);
@@ -18,41 +20,32 @@ void net_write8(uintptr_t address, uint8_t value);
 
 static inline uint32_t net_read32(uintptr_t a)
 {
-    uint32_t v = *(volatile uint32_t *)a;
-    __asm__ volatile("" ::: "memory");
-    return v;
+    return mmio_read32((const volatile uint32_t *)a);
 }
 
 static inline uint16_t net_read16(uintptr_t a)
 {
-    uint16_t v = *(volatile uint16_t *)a;
-    __asm__ volatile("" ::: "memory");
-    return v;
+    return mmio_read16((const volatile uint16_t *)a);
 }
 
 static inline uint8_t net_read8(uintptr_t a)
 {
-    uint8_t v = *(volatile uint8_t *)a;
-    __asm__ volatile("" ::: "memory");
-    return v;
+    return mmio_read8((const volatile uint8_t *)a);
 }
 
 static inline void net_write32(uintptr_t a, uint32_t v)
 {
-    __asm__ volatile("" ::: "memory");
-    *(volatile uint32_t *)a = v;
+    mmio_write32((const volatile uint32_t *)a, v);
 }
 
 static inline void net_write16(uintptr_t a, uint16_t v)
 {
-    __asm__ volatile("" ::: "memory");
-    *(volatile uint16_t *)a = v;
+    mmio_write16((const volatile uint16_t *)a, v);
 }
 
 static inline void net_write8(uintptr_t a, uint8_t v)
 {
-    __asm__ volatile("" ::: "memory");
-    *(volatile uint8_t *)a = v;
+    mmio_write8((const volatile uint8_t *)a, v);
 }
 #endif
 
