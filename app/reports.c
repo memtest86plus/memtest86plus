@@ -354,7 +354,16 @@ static int format_results(char *buf, int bufsize)
 // Serial Log
 //------------------------------------------------------------------------------
 
+#ifndef NETWORK_FEATURES
+#define NETWORK_FEATURES ""
+#endif
+
 static char     slog_buf[256];
+
+_Static_assert(sizeof("MTLOG ts=184467440737095516.9 ev=start version=" MT_VERSION "." GIT_HASH
+                      " arch=" SLOG_ARCH " features=\"" NETWORK_FEATURES "\"") - 1
+               <= sizeof(slog_buf) - 3,
+               "ev=start record exceeds slog_buf");
 
 static uint64_t log_start_time = 0;
 static uint64_t next_log_time  = 0;
@@ -518,7 +527,8 @@ void serial_log_start(void)
         log_start_time = get_tsc();
     }
 
-    slog("start", " version=" MT_VERSION "." GIT_HASH " arch=" SLOG_ARCH);
+    slog("start", " version=" MT_VERSION "." GIT_HASH " arch=" SLOG_ARCH
+                   " features=\"" NETWORK_FEATURES "\"");
 }
 
 void serial_log_run_start(void)

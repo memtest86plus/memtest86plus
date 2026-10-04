@@ -42,3 +42,13 @@ __pycache__/
 # raw-gadget USB serial mocks
 /build/usb/
 /usb/build/
+
+# Optional networking configuration and hosted binaries
+/build/*/network_config.h
+/build/*/network_drivers.h
+/tests/net/test_*
+!/tests/net/test_*.c
+!/tests/net/test_*.h
+
+/tests/net/.generated/
+/tests/net/__pycache__/

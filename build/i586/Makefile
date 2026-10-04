@@ -35,6 +35,9 @@ endif
 
 INC_DIRS = -I../../boot -I../../system -I../../system/imc -I../../system/x86 -I../../lib -I../../tests -I../../app -Iapp
 
+NET_ARCH := i586
+include ../network.mk
+
 SYS_OBJS = system/acpi.o \
            system/cpulocal.o \
            system/ehci.o \
@@ -100,7 +103,9 @@ APP_OBJS = app/badram.o \
            app/reports.o \
            app/x86/interrupt.o
 
-OBJS = boot/x86/startup.o boot/efisetup.o $(SYS_OBJS) $(IMC_OBJS) $(LIB_OBJS) $(TST_OBJS) $(APP_OBJS)
+OBJS = boot/x86/startup.o boot/efisetup.o $(SYS_OBJS) $(IMC_OBJS) $(LIB_OBJS) $(TST_OBJS) $(APP_OBJS) $(NET_OBJS)
+
+$(OBJS): network_config.h
 
 all: mt86plus
 
@@ -138,13 +143,13 @@ boot/efisetup.o: ../../boot/efisetup.c
 	$(CC) -c $(CFLAGS) $(OPT_SMALL) $(INC_DIRS) -o $@ $< -MMD -MP -MT $@ -MF $(@:.o=.d)
 
 system/reloc.o: ../../system/reloc32.c
-	@mkdir -p system
+	@mkdir -p $(@D)
 	$(CC) -c $(CFLAGS) -fno-strict-aliasing $(OPT_SMALL) $(INC_DIRS) -o $@ $< -MMD -MP -MT $@ -MF $(@:.o=.d)
 
 system/rtc.o: app/build_version.h
 
 system/%.o: ../../system/%.c
-	@mkdir -p system
+	@mkdir -p $(@D)
 	$(CC) -c $(CFLAGS) $(OPT_SMALL) $(INC_DIRS) -o $@ $< -MMD -MP -MT $@ -MF $(@:.o=.d)
 
 system/imc/x86/%.o: ../../system/imc/x86/%.c
@@ -194,7 +199,7 @@ FORCE:
 # Link it statically once so I know I don't have undefined symbols and
 # then link it dynamically so I have full relocation information.
 
-memtest_shared: $(OBJS) $(MS_LDS) Makefile
+memtest_shared: $(OBJS) $(MS_LDS) Makefile network_config.h network_drivers.h
 	$(LD) $(LDFLAGS) --warn-common -static -T $(MS_LDS) -o $@ $(OBJS) && \
 	$(LD) $(LDFLAGS) -shared -Bsymbolic -T $(MS_LDS) -o $@ $(OBJS)
 
@@ -242,6 +247,7 @@ memtest.iso: memtest.mbr floppy.img esp.img
 iso: memtest.iso
 
 clean:
+	rm -f network_config.h network_drivers.h
 	rm -rf boot system lib tests app *.img *.iso memtest* mt86plus iso grub-*
 
 # grub-memtest.iso uses GRUB as an intermediate bootloader to allow Memtest86+
