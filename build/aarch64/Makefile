@@ -82,6 +82,7 @@ IMC_SRCS = $(wildcard ../../system/imc/aarch64/*.c)
 IMC_OBJS = $(subst ../../,,$(IMC_SRCS:.c=.o))
 
 LIB_OBJS = lib/barrier.o \
+           lib/parse.o \
            lib/print.o \
            lib/read.o \
            lib/string.o \

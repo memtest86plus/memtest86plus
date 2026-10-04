@@ -1,9 +1,14 @@
 # Optional netconsole, shared by every architecture Makefile.
 .DEFAULT_GOAL := all
 NETWORK ?= 0
+NET_RX ?= 0
 NET_DRIVERS ?=
+NET_DRIVERS_DIAGS ?=
 ifneq ($(filter $(NETWORK),0 1),$(NETWORK))
   $(error NETWORK must be 0 or 1)
+endif
+ifneq ($(filter $(NET_RX),0 1),$(NET_RX))
+  $(error NET_RX must be 0 or 1)
 endif
 ifeq ($(NETWORK),1)
   ifeq ($(filter $(NET_ARCH),i586 x86_64 aarch64 loongarch64),)
@@ -16,7 +21,7 @@ ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)),)
 endif
 NET_OBJS :=
 ifeq ($(NETWORK),1)
-  NET_OBJS += system/net/pci.o system/net/registry.o system/net/memory.o system/net/core.o system/net/dma.o system/net/mmio.o
+  NET_OBJS += system/net/pci.o system/net/registry.o system/net/memory.o system/net/core.o system/net/config.o system/net/dma.o system/net/mmio.o
 endif
 INC_DIRS += -I. -I../../system/net
 CFLAGS += -include network_config.h
@@ -26,7 +31,7 @@ endif
 
 .PHONY: network-config-force
 network_config.h: network-config-force ../network.mk ../gen-network-config.sh
-	@sh ../gen-network-config.sh $(NETWORK) "$(sort $(NET_DRIVERS))"
+	@sh ../gen-network-config.sh $(NETWORK) "$(sort $(NET_DRIVERS))" "$(sort $(NET_DRIVERS_DIAGS))" "$(NET_RX)"
 
 -include $(NET_OBJS:.o=.d)
 

@@ -86,6 +86,7 @@ extern bool         tty_pl011;
 
 extern bool err_banner_redraw;
 
+/* netconsole|nc=log|console|l|c,PORT@IP/pci:0:BB:DD.F[/portN],PORT@IP[,GATEWAY] */
 void config_init(void);
 
 /* Recount testable pages after permanent allocations; physical capacity is unchanged. */

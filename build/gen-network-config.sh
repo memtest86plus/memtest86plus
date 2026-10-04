@@ -3,22 +3,25 @@
 set -eu
 network=$1
 drivers=$2
+diags=${3-}
+rx=${4-0}
+if [ "$network" != 1 ]; then
+    rx=0
+fi
+csv_list() {
+    names=
+    for selected in $1; do
+        names=${names:+$names,}$selected
+    done
+    printf '%s' "$names"
+}
 feature_string() {
     if [ "$network" != 1 ]; then
         printf '%s' "-NETWORK"
         return
     fi
-    printf '%s' "+NETWORK"
-    names=
-    for driver in intel realtek; do
-        for selected in $drivers; do
-            if [ "$selected" = "$driver" ]; then
-                names=${names:+$names,}$driver
-                break
-            fi
-        done
-    done
-    printf ' +NET_DRIVERS=%s' "$names"
+    printf '+NETWORK +NET_RX=%s +NET_DRIVERS=%s +NET_DRIVERS_DIAGS=%s' \
+        "$rx" "$(csv_list "$drivers")" "$(csv_list "$diags")"
 }
 features=$(feature_string)
 trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
@@ -27,6 +30,7 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
     echo '#ifndef NETWORK_CONFIG_H'
     echo '#define NETWORK_CONFIG_H'
     echo "#define CONFIG_NETWORKING $network"
+    echo "#define CONFIG_NET_RX $rx"
     echo "#define NETWORK_FEATURES \"$features\""
     echo '#include "network_drivers.h"'
     echo '#endif'

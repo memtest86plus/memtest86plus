@@ -10,14 +10,36 @@
 #define CONFIG_NETWORKING 0
 #endif
 
+#ifndef CONFIG_NET_RX
+#define CONFIG_NET_RX 0
+#endif
+
+/* Maximum accepted received Ethernet frame, including VLAN tags and FCS. */
+#define NET_RX_FRAME_MAX 1024
+
 /* Keep configuration conditionals at this public boundary. */
 #if CONFIG_NETWORKING
+void net_config_reset(void);
+bool net_config_parse(const char *value, size_t length);
+void net_config_invalid(void);
 void net_prepare(void);
 void net_reconnect(void);
 uint64_t net_mmio_pde(uint64_t physical, uint64_t fallback);
 uint64_t net_mmio_base(uint64_t entry);
 bool net_mmio_range_present(uint64_t physical, size_t size);
 #else
+static inline void net_config_reset(void)
+{
+}
+static inline bool net_config_parse(const char *v, size_t n)
+{
+    (void)v;
+    (void)n;
+    return false;
+}
+static inline void net_config_invalid(void)
+{
+}
 static inline void net_prepare(void)
 {
 }

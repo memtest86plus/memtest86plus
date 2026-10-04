@@ -12,6 +12,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <limits.h>
 
 #include "boot.h"
 #include "bootparams.h"
@@ -29,6 +30,7 @@
 #include "vmem.h"
 
 #include "read.h"
+#include "parse.h"
 #include "print.h"
 #include "string.h"
 #include "unistd.h"
@@ -40,6 +42,7 @@
 #include "tests.h"
 
 #include "config.h"
+#include "net/net.h"
 
 //------------------------------------------------------------------------------
 // Constants
@@ -226,7 +229,6 @@ static void parse_serial_params(const char *params)
 
 static int parse_decimal(const char *str, const char **endptr)
 {
-    int value = 0;
     const char *p = str;
 
     // Skip leading whitespace
@@ -234,17 +236,17 @@ static int parse_decimal(const char *str, const char **endptr)
         p++;
     }
 
-    // Parse digits
-    while (*p >= '0' && *p <= '9') {
-        value = value * 10 + (*p - '0');
-        p++;
+    parse_t parser = {p, strlen(p), 0};
+    unsigned value = 0;
+    if (!parse_uint(&parser, 10, INT_MAX, 0, &value)) {
+        value = 0;
     }
 
     if (endptr) {
-        *endptr = p;
+        *endptr = p + parser.position;
     }
 
-    return value;
+    return (int)value;
 }
 
 static void parse_test_list(const char *params)
@@ -295,14 +297,16 @@ static void parse_test_list(const char *params)
     }
 }
 
-static void parse_option(const char *option, const char *params)
+static void parse_option(const char *option, const char *params, size_t param_length)
 {
     if (option[0] == '\0') return;
 
     // Options may be given without parameters.
     if (params == NULL) params = "";
 
-    if (strncmp(option, "console", 8) == 0) {
+    if (strncmp(option, "netconsole", 11) == 0 || strncmp(option, "nc", 3) == 0) {
+        net_config_parse(params, param_length);
+    } else if (strncmp(option, "console", 8) == 0) {
         parse_serial_params(params);
     } else if (strncmp(option, "log", 4) == 0) {
         parse_serial_params(params);
@@ -400,26 +404,34 @@ static void parse_option(const char *option, const char *params)
 
 static void parse_command_line(char *cmd_line, int cmd_line_size)
 {
-    const char *option = cmd_line;
-    const char *params = NULL;
-    for (int i = 0; i < cmd_line_size; i++) {
-        switch (cmd_line[i]) {
-          case '\0':
-            parse_option(option, params);
-            return;
-          case ' ':
-            cmd_line[i] = '\0';
-            parse_option(option, params);
-            option = &cmd_line[i+1];
-            params = NULL;
-            break;
-          case '=':
-            cmd_line[i] = '\0';
-            params = &cmd_line[i+1];
-            break;
-          default:
-            break;
+    if (cmd_line_size <= 0) return;
+    int i = 0;
+    while (i < cmd_line_size && cmd_line[i]) {
+        if (cmd_line[i] == ' ' || cmd_line[i] == '\t') { i++; continue; }
+        int start = i, equal = -1;
+        while (i < cmd_line_size && cmd_line[i] && cmd_line[i] != ' ' && cmd_line[i] != '\t') {
+            if (cmd_line[i] == '=' && equal < 0) equal = i;
+            i++;
         }
+        if (i == cmd_line_size) {
+            if ((i - start >= 11 && !memcmp(cmd_line + start, "netconsole=", 11)) ||
+                (i - start >= 3 && !memcmp(cmd_line + start, "nc=", 3))) {
+                net_config_invalid();
+            }
+            return; /* No delimiter: the final token is truncated, not valid input. */
+        }
+        bool done = cmd_line[i] == 0;
+        cmd_line[i] = 0;
+        const char *params = NULL;
+        size_t length = 0;
+        if (equal >= 0) {
+            cmd_line[equal] = 0;
+            params = cmd_line + equal + 1;
+            length = i - equal - 1;
+        }
+        parse_option(cmd_line + start, params, length);
+        if (done) return;
+        i++;
     }
 }
 
@@ -1035,6 +1047,7 @@ static void boot_options_menu(void)
 
 void config_init(void)
 {
+    net_config_reset();
     pm_limit_lower = 0;
     pm_limit_upper = pm_map[pm_map_size - 1].end;
 

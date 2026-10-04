@@ -17,6 +17,16 @@
 #define PCI_CAP_PTR_REG  0x34
 #define PCI_BAR_REG(i)   (0x10 + 4 * (i))
 
+/* Maximum values accepted in a compact PCI selector. */
+#define NET_PCI_DOMAIN_MAX   0xffffu
+#define NET_PCI_BUS_MAX      0xffu
+#define NET_PCI_DEVICE_MAX   0x1fu
+#define NET_PCI_FUNCTION_MAX 7u
+_Static_assert(NET_PCI_BUS_MAX <= UINT8_MAX &&
+               NET_PCI_DEVICE_MAX <= UINT8_MAX &&
+               NET_PCI_FUNCTION_MAX <= UINT8_MAX,
+               "PCI selector limits fit net_identity_t bytes");
+
 /* Programming interface of a PCI-to-PCI bridge. */
 #define PCI_PROGIF_SUBTRACTIVE 0x01
 
