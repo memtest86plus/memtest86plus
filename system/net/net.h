@@ -12,7 +12,11 @@
 
 /* Keep configuration conditionals at this public boundary. */
 #if CONFIG_NETWORKING
-/* Public hooks are introduced alongside their implementations. */
+void net_prepare(void);
+#else
+static inline void net_prepare(void)
+{
+}
 #endif
 
 #endif

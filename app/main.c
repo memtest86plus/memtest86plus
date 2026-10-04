@@ -42,6 +42,7 @@
 #include "temperature.h"
 #include "timers.h"
 #include "vmem.h"
+#include "net/net.h"
 
 #include "unistd.h"
 
@@ -417,6 +418,9 @@ static void global_init(void)
     badram_init();
 
     config_init();
+
+    // MMIO exclusions must precede the first pinned SMP/USB allocation.
+    net_prepare();
 
     memctrl_init();
 

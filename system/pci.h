@@ -23,6 +23,14 @@
 #define PCI_SUB_VID_REG      0x2C
 #define PCI_SUB_DID_REG      0x2E
 
+/* Status-register bits. */
+#define PCI_STATUS_CAP_LIST   0x0010
+/* Header-type mask (bits 0-6; bit 7 is multifunction). */
+#define PCI_HEADER_TYPE_MASK  0x7f
+/* Class/subclass codes. */
+#define PCI_CLASS_ETHERNET    0x0200
+#define PCI_CLASS_PCI_BRIDGE  0x0604
+
 /* Vendor IDs */
 #define PCI_VID_LOONGSON     0x0014
 #define PCI_VID_ATI          0x1002

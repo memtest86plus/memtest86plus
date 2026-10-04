@@ -128,6 +128,9 @@ void heap_reserve_runtime(void)
 
 void heap_init(void)
 {
+    for (int i = 0; i < HEAP_TYPE_LAST; i++) {
+        heaps[i] = (heap_t){ .segment = -1 };
+    }
     // For x86_64 and i386 use the largest 20-bit addressable physical memory segment for the low-memory heap.
     // For loongarch use the largest 28-bit addressable physical memory segment for the low-memory heap.
     // Use the largest 32-bit addressable physical memory segment for the high-memory heap.

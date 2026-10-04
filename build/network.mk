@@ -16,7 +16,7 @@ ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)),)
 endif
 NET_OBJS :=
 ifeq ($(NETWORK),1)
-  NET_OBJS += system/net/pci.o system/net/registry.o
+  NET_OBJS += system/net/pci.o system/net/registry.o system/net/memory.o
 endif
 INC_DIRS += -I. -I../../system/net
 CFLAGS += -include network_config.h

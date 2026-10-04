@@ -31,6 +31,10 @@ typedef struct __attribute__ ((packed)) {
     uintptr_t   srat_addr;
     //uintptr_t   slit_addr;
     uintptr_t   mcfg_addr;
+#if CONFIG_NETWORKING
+    uintptr_t   dmar_addr;
+    uintptr_t   ivrs_addr;
+#endif
     uintptr_t   pm_addr;
     uint16_t    arm_boot_arch;
     uint8_t     ver_maj;

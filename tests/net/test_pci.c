@@ -101,8 +101,10 @@ int main(void)
     assert(inventory[1].device == 0x1010);
     assert(net_pci_discover(inventory, 3) == 3);
     assert(inventory[2].device == 0x1063);
+    unsigned before = reads;
     assert(net_pci_discover(NULL, 0) == 0);
     assert(net_pci_discover(NULL, 1) == 0);
+    assert(reads == before);
     /* Device selection: one group per bus:device, functions in discovery order. */
     net_controller_t map[12];
     static const uint8_t buses[12] = {3, 3, 3, 3, 4, 7, 7, 0x0a, 0x0a, 0x41, 0x47, 0x4a};
@@ -130,6 +132,33 @@ int main(void)
     used = 0;
     map[11].driver = NET_DRIVER_NONE;
     assert(net_pci_select_device(map, 12, 7, 0, used) == 12);
-    assert(reads > 8192 && writes == 0);
+    assert(reads > 0 && reads < 1024 && writes == 0);
     puts("PCI discovery: absent, multifunction, unsupported Atheros, device selection, ordering and capacity passed");
+}
+
+uint32_t pci_config_read32(int b, int d, int f, int r)
+{
+    return pci_config_read16(b, d, f, r);
+}
+void pci_config_write16(int b, int d, int f, int r, uint16_t v)
+{
+    (void)b;
+    (void)d;
+    (void)f;
+    (void)r;
+    (void)v;
+    writes++;
+}
+void pci_config_write32(int b, int d, int f, int r, uint32_t v)
+{
+    (void)b;
+    (void)d;
+    (void)f;
+    (void)r;
+    (void)v;
+    writes++;
+}
+void usleep(unsigned usec)
+{
+    (void)usec;
 }

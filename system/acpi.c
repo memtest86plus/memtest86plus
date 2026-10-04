@@ -43,6 +43,11 @@
 
 #define MCFGSignature   ('M' | ('C' << 8) | ('F' << 16) | ('G' << 24)) // PCIe ECAM Description Table
 
+#if CONFIG_NETWORKING
+#define DMARSignature   ('D' | ('M' << 8) | ('A' << 16) | ('R' << 24)) // DMA Remapping Table
+#define IVRSSignature   ('I' | ('V' << 8) | ('R' << 16) | ('S' << 24)) // IOMMU Remapping Table (AMD)
+#endif
+
 //------------------------------------------------------------------------------
 // Types
 //------------------------------------------------------------------------------
@@ -80,7 +85,7 @@ static const efi_guid_t EFI_ACPI_2_RDSP_GUID = { 0x8868e871, 0xe4f1, 0x11d3, {0x
 
 const char *rsdp_source = "";
 
-acpi_t acpi_config = {0, 0, 0, 0, 0, /*0,*/ 0, 0, 0, 0, 0, false};
+acpi_t acpi_config = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false};
 
 //------------------------------------------------------------------------------
 // Private Functions
@@ -348,6 +353,11 @@ void acpi_init(void)
     acpi_config.srat_addr = find_acpi_table(SRATSignature);
 
     acpi_config.mcfg_addr = find_acpi_table(MCFGSignature);
+
+#if CONFIG_NETWORKING
+    acpi_config.dmar_addr = find_acpi_table(DMARSignature);
+    acpi_config.ivrs_addr = find_acpi_table(IVRSSignature);
+#endif
 
     //acpi_config.slit_addr = find_acpi_table(SLITSignature);
 }
