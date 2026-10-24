@@ -44,4 +44,11 @@ void fdt_setup(uintptr_t fdt_addr);
  */
 uintptr_t fdt_boot_params(void);
 
+/**
+ * Records a frame buffer in the boot parameters, for the screen code to use
+ * as the display. It has the given size in pixels and line length in bytes.
+ * depth must be 32, with blue in the least significant byte of each pixel.
+ */
+void fdt_set_frame_buffer(uintptr_t addr, int width, int height, int depth, int stride);
+
 #endif // PPC64_FDTSETUP_H

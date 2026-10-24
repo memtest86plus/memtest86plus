@@ -68,11 +68,13 @@ SYS_OBJS = system/acpi.o \
            system/usbhcd.o \
            system/usbmsd.o \
            system/xhci.o \
+           system/ppc64/ast.o \
            system/ppc64/i2c.o \
            system/ppc64/cpuid.o \
            system/ppc64/cpuinfo.o \
            system/ppc64/fdt.o \
            system/ppc64/fdtsetup.o \
+           system/ppc64/gfx.o \
            system/ppc64/hwctrl.o \
            system/ppc64/memctrl.o \
            system/ppc64/mmu.o \
