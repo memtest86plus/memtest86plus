@@ -443,7 +443,8 @@ void fdt_setup(uintptr_t fdt_addr)
     }
     put_boot_cpu_first();
 
-    // There is no screen: all output goes to the firmware console.
+    // There is no screen unless gfx_init() finds one: until then all output
+    // goes to the firmware console.
     boot_params.screen_info.orig_video_isVGA = VIDEO_TYPE_NONE;
 
     build_memory_map();
@@ -481,4 +482,28 @@ uintptr_t fdt_boot_params(void)
     boot_params.cmd_line_size    = length + 1;
 
     return (uintptr_t)&boot_params;
+}
+
+void fdt_set_frame_buffer(uintptr_t addr, int width, int height, int depth, int stride)
+{
+    screen_info_t *screen_info = &boot_params.screen_info;
+
+    screen_info->lfb_width      = width;
+    screen_info->lfb_height     = height;
+    screen_info->lfb_depth      = depth;
+    screen_info->lfb_linelength = stride;
+    screen_info->lfb_size       = height * stride;
+    screen_info->lfb_base       = (uint32_t)addr;
+    screen_info->ext_lfb_base   = (uint32_t)((uint64_t)addr >> 32);
+    screen_info->capabilities   = LFB_CAPABILITY_64BIT_BASE;
+    screen_info->blue_size      = 8;
+    screen_info->blue_pos       = 0;
+    screen_info->green_size     = 8;
+    screen_info->green_pos      = 8;
+    screen_info->red_size       = 8;
+    screen_info->red_pos        = 16;
+    screen_info->rsvd_size      = 8;
+    screen_info->rsvd_pos       = 24;
+
+    screen_info->orig_video_isVGA = VIDEO_TYPE_VLFB;
 }

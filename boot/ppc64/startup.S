@@ -238,6 +238,12 @@ startup:
 	// of the program image: the first CPU to get here updates them.
 	bl	mmu_start
 
+	// Now that device memory can be accessed, the BSP looks for a
+	// display. This only does anything the first time through.
+	cmpdi	r13, 0
+	bne	3f
+	bl	gfx_init
+3:
 	// Release the startup mutex
 	lwsync
 	li	r0, 0
