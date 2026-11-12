@@ -10,6 +10,7 @@ Modes:
   smoke   build & boot mt86plus under QEMU, verify sustained screen progress.
   debug   gdb debugging session in QEMU (replaces build/*/debug_memtest.sh).
   run     interactive boot with a visible GUI; optional key injection.
+  net     loopback QEMU network integration test for netconsole output.
 
 Examples:
   python3 tools/mtqemu.py                      smoke on x86_64 (UEFI ESP, q35)
@@ -26,6 +27,7 @@ Examples:
   python3 tools/mtqemu.py debug -a x86_64 --bootmode floppy --gdb-cmd gdb
   python3 tools/mtqemu.py run                  interactive session (GUI window)
   python3 tools/mtqemu.py run --display none -t 20 --keys c,c --key-delay 1,0.5
+  python3 tools/mtqemu.py net --nic e1000 --elf build/x86_64/memtest_shared
 
 Exit codes: 0 pass/xfail, 1 usage/precondition, 2 boot failure,
             3 no progress, 4 build failure, 130 interrupted.
@@ -36,6 +38,7 @@ import json
 from pathlib import Path
 import os
 import re
+import selectors
 import shlex
 import shutil
 import socket
@@ -43,7 +46,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from pathlib import Path
+import mtnet
 
 # ---------------------------------------------------------------------------
 # tuning knobs of the smoke detector (validated against live QEMU runs)
@@ -99,8 +105,13 @@ EXIT_BUILDFAIL = 4
 TCG = ['-accel', 'tcg,split-wx=on']
 DEFAULT_ACCEL = 'tcg,split-wx=on'
 
-# Shared NIC table used by --nic and by tests/net/qemu_net_test.py.
+# Shared NIC table used by --nic and the QEMU network integration mode.
 # machine is the preferred QEMU machine for the device.
+MAC = bytes.fromhex('020000000001')
+SOURCE = bytes((192, 0, 2, 2))
+DESTINATION = bytes((192, 0, 2, 1))
+GATEWAY = bytes((192, 0, 2, 254))
+
 NICS = {
     'e1000':   {'device': 'e1000',   'machine': 'q35'},
     'e1000e':  {'device': 'e1000e',  'machine': 'q35'},
@@ -257,8 +268,8 @@ def parse_args(argv):
         prog='mtqemu.py',
         description='QEMU boot-test / debug / run harness for memtest86+.',
         epilog='exit codes: 0 pass/xfail, 1 usage, 2 boot failure, 3 no progress, 4 build failure')
-    p.add_argument('mode', nargs='?', default='smoke', choices=['smoke', 'debug', 'run'],
-                   help='smoke = headless boot + progress check (default), debug = gdb debugging session, run = interactive with GUI')
+    p.add_argument('mode', nargs='?', default='smoke', choices=['smoke', 'debug', 'run', 'net'],
+                   help='smoke = headless boot + progress check (default), debug = gdb debugging session, run = interactive with GUI, net = QEMU network integration test')
     p.add_argument('-a', '--arch', default='x86_64',
                    help='i586 | x86_64 | aarch64 | loongarch64')
     p.add_argument('--bootmode', default='auto', choices=['iso', 'esp', 'floppy', 'kernel', 'auto'],
@@ -267,10 +278,14 @@ def parse_args(argv):
                    help="QEMU -accel value (default: %s)" % DEFAULT_ACCEL)
     p.add_argument('--image', metavar='PATH',
                    help='kernel bootmode image (default: build/<arch>/mt86plus)')
+    p.add_argument('--qemu', metavar='PATH',
+                   help='override the QEMU binary')
+    p.add_argument('--elf', metavar='PATH',
+                   help='net mode: check relocated symbols against this ELF image')
     p.add_argument('--no-reboot', action='store_true',
                    help='add -no-reboot (exit QEMU instead of rebooting the guest)')
     p.add_argument('--nic', action='append', choices=sorted(NICS), metavar='NAME',
-                   help='add a user-mode NIC (repeatable): ' + ', '.join(sorted(NICS)))
+                   help='add a user-mode NIC (repeatable); net mode accepts one and defaults to e1000: ' + ', '.join(sorted(NICS)))
     p.add_argument('--usb-msd', action='append', default=[], metavar='PATH',
                    help='attach a raw disk image or block device as a writable USB mass storage device (repeatable, max %d)' % MAX_USB_MSD)
     p.add_argument('--usb-host', action='append', default=[], metavar='SPEC',
@@ -316,6 +331,22 @@ def parse_args(argv):
                    help='extra raw arguments appended to the QEMU command line (escape hatch, e.g. "-numa dist ...")')
     p.add_argument('--clean', action='store_true',
                    help='debug mode: delete all debugging related files in the build directory and run "make clean"')
+    p.add_argument('--net-mode', choices=('log', 'console'), default='log',
+                   help='net mode: validate MTLOG or netconsole datagrams (default: log)')
+    p.add_argument('--net-targets', type=int, choices=(1, 2), default=1,
+                   help='net mode: number of emulated NIC/netconsole targets (default: 1)')
+    p.add_argument('--net-short', action='store_true',
+                   help='net mode: use nc= and compact PCI BDF command-line forms')
+    p.add_argument('--net-gateway', action='store_true',
+                   help='net mode: use 192.0.2.254 as the ARP neighbor instead of 192.0.2.1')
+    p.add_argument('--net-pcap', action='store_true',
+                   help='net mode: add QEMU filter-dump packet capture')
+    p.add_argument('--net-trace', nargs='?', const='', default=None, metavar='PATH',
+                   help='net mode: enable QEMU net trace (optional output path, default <output>/trace.log)')
+    p.add_argument('--net-iommu', action='store_true',
+                   help='net mode: add an Intel IOMMU (requires q35)')
+    p.add_argument('--net-timeout', type=float, default=60, metavar='SEC',
+                   help='net mode: timeout in seconds (default: 60)')
     p.add_argument('--dump-qemu-cmd', action='store_true',
                    help='print the QEMU command line and exit')
     return p.parse_args(argv)
@@ -893,6 +924,13 @@ def make_cfg(args):
     for name in nic_names:
         if name not in NICS:
             die(EXIT_USAGE, "unknown NIC '%s' (known: %s)" % (name, ', '.join(sorted(NICS))))
+    net_nic = None
+    if getattr(args, 'mode', None) == 'net':
+        if not nic_names:
+            nic_names = ['e1000']
+        if len(nic_names) != 1:
+            die(EXIT_USAGE, "net mode accepts exactly one --nic")
+        net_nic = nic_names[0]
     usb_host = normalize_usb_host(getattr(args, 'usb_host', None))
     usb_mock = normalize_usb_mock(getattr(args, 'usb_mock', None))
     pci_host = normalize_pci_host(getattr(args, 'pci_host', None))
@@ -918,6 +956,7 @@ def make_cfg(args):
         'spec': spec,
         'bootmode': bootmode,
         'machine': machine,
+        'machine_explicit': bool(args.machine),
         'cpu': args.cpu or spec['cpu'],
         'smp': (m, n, p_),
         'ram': ram,
@@ -925,7 +964,9 @@ def make_cfg(args):
         'image': os.path.abspath(boot_image),
         'accel': getattr(args, 'accel', None) or DEFAULT_ACCEL,
         'no_reboot': bool(getattr(args, 'no_reboot', False)),
-        'nics': nic_names,
+        'nics': [] if net_nic else nic_names,
+        'net_nic': net_nic,
+        'qemu': getattr(args, 'qemu', None),
         'usb_msd': usb_msd,
         'usb_host': usb_host,
         'usb_mock': usb_mock,
@@ -955,7 +996,7 @@ def make_cfg(args):
 
 
 def build_config(**kwargs):
-    """Programmatic configuration for importers (e.g. tests/net/qemu_net_test.py).
+    """Programmatic configuration for importers and library callers.
 
     Accepts the same knobs as the command line without touching argparse.
     Unknown keys are rejected so callers fail loudly.
@@ -988,6 +1029,7 @@ def build_config(**kwargs):
         accel=kwargs.get('accel'),
         image=kwargs.get('image'),
         no_reboot=kwargs.get('no_reboot', False),
+        qemu=kwargs.get('qemu'),
     )
     cfg = make_cfg(args)
     cfg['mode'] = args.mode
@@ -1891,6 +1933,297 @@ def do_debug(cfg):
 
 
 # ---------------------------------------------------------------------------
+# QEMU network integration mode
+
+class Gdb:
+    """Small remote client; async ACKs never block Ethernet processing."""
+    def __init__(self, path):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(5)
+        deadline = time.monotonic() + 5
+        while not path.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.socket.connect(str(path))
+        self.buffer = b''
+        self.request('?')
+        target = self.request('qXfer:features:read:target.xml:0,fff')
+        if '<architecture>i386' not in target:
+            die(EXIT_BOOTFAIL, 'QEMU did not advertise an x86 register layout')
+        # A 32-bit guest on qemu-system-x86_64 still uses 64-bit debugger registers.
+        self.pc_register = '10' if 'i386:x86-64' in target else '8'
+
+    def send(self, command):
+        data = command.encode()
+        self.socket.sendall(b'$' + data + b'#' + f'{sum(data) & 255:02x}'.encode())
+
+    def extract(self):
+        start = self.buffer.find(b'$')
+        end = self.buffer.find(b'#', start)
+        if start < 0:
+            self.buffer = b''  # Ignore ACKs, which are not stop notifications.
+            return None
+        if end < 0 or len(self.buffer) < end + 3:
+            return None
+        data = self.buffer[start + 1:end]
+        check = int(self.buffer[end + 1:end + 3], 16)
+        if sum(data) & 255 != check:
+            raise RuntimeError('bad GDB packet checksum')
+        self.buffer = self.buffer[end + 3:]
+        try:
+            self.socket.sendall(b'+')
+        except BrokenPipeError:
+            if not data.startswith((b'W', b'X')):
+                raise
+        return data.decode()
+
+    def receive(self):
+        while True:
+            result = self.extract()
+            if result is not None:
+                return result
+            data = self.socket.recv(65536)
+            if not data:
+                raise EOFError('QEMU debugger disconnected')
+            self.buffer += data
+
+    def event(self):
+        try:
+            data = self.socket.recv(65536)
+        except ConnectionResetError:
+            data = b''
+        if not data:
+            return 'W00'
+        self.buffer += data
+        return self.extract()
+
+    def request(self, command):
+        self.send(command)
+        return self.receive()
+
+    def resume(self):
+        self.send('c')
+
+
+class Dumps:
+    """Periodic QMP screendumps in a background thread (only with --keep-dumps)."""
+    def __init__(self, qmp, directory, interval):
+        self.qmp, self.dir, self.interval = qmp, directory, interval
+        self.stop = threading.Event()
+        self.thread = None
+
+    def start(self):
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        index = 0
+        while not self.stop.wait(self.interval):
+            index += 1
+            try:
+                self.qmp.cmd('screendump', filename=str(self.dir / ('d%03d.ppm' % index)))
+            except Exception:
+                return
+
+    def finish(self):
+        self.stop.set()
+        if self.thread:
+            self.thread.join(timeout=2)
+
+
+def screendump(qmp, path):
+    if qmp is None:
+        return
+    try:
+        qmp.cmd('screendump', filename=str(path))
+    except Exception:
+        pass
+
+
+def do_net(cfg):
+    output = Path(cfg['workdir'])
+    output.mkdir(parents=True, exist_ok=True)
+    build_config = Path(cfg['image']).resolve().parent / 'network_config.h'
+    if build_config.is_file() and 'CONFIG_NETWORKING 1' not in build_config.read_text():
+        die(EXIT_USAGE, '%s was built with NETWORK=0; rebuild with NETWORK=1' % cfg['image'])
+    relocation_hits = []
+    server = mtnet.PacketServer(
+        targets=cfg['net_targets'], mac=MAC, source_ip=SOURCE,
+        destination_ip=DESTINATION,
+        gateway_ip=GATEWAY if cfg['net_gateway'] else None)
+    port = server.start(timeout=15)
+    nic = NICS[cfg['net_nic']]
+    machine = cfg['machine']
+    if cfg['net_iommu']:
+        if cfg.get('machine_explicit') and machine != 'q35':
+            die(EXIT_USAGE, '--net-iommu requires q35 (use --machine q35)')
+        machine = 'q35'
+    first_slot = 5 if machine == 'pc' else 3
+    command_line = ('nopause nobench nosm keyboard=legacy cpuseqmode=seq testlist=0,1 '
+                    'log=ttyS0,115200 ')
+    if cfg['net_mode'] == 'log':
+        command_line += 'maxpasses=1 '
+    option = 'nc=' if cfg['net_short'] else 'netconsole='
+    mode = cfg['net_mode'][0] if cfg['net_short'] else cfg['net_mode']
+    for index in range(cfg['net_targets']):
+        slot = first_slot + index
+        bdf = 'pci:0:0:%x.0' % slot if cfg['net_short'] else 'pci:0000:00:%02d.0' % slot
+        selected = '%s%s,6665@192.0.2.2/%s,6666@192.0.2.1' % (option, mode, bdf)
+        command_line += ' ' + selected + (',192.0.2.254' if cfg['net_gateway'] else '')
+    cfg['cmdline'] = command_line
+    cfg['machine'] = machine
+    cfg['nics'] = []
+    cfg['mode'] = 'net'
+    errors = output / 'qemu.stderr'
+    serial = output / 'serial.log'
+    with tempfile.TemporaryDirectory(prefix='mt-net-qemu-', dir=tempfile.gettempdir()) as temp:
+        gdb_path = Path(temp) / 'debug.sock'
+        extra = []
+        if cfg['net_iommu']:
+            extra += ['-device', 'intel-iommu']
+        for index in range(cfg['net_targets']):
+            extra += ['-netdev', 'socket,id=n%d,connect=127.0.0.1:%d' % (index, port),
+                      '-device', '%s,netdev=n%d,addr=0x%x,mac=52:54:00:12:34:%02x'
+                                 % (nic['device'], index, first_slot + index,
+                                    index + 0x56)]
+            if cfg['net_pcap']:
+                extra += ['-object', 'filter-dump,id=d%d,netdev=n%d,file=%s'
+                                     % (index, index, output / ('capture-n%d.pcap' % index))]
+        trace_path = None
+        if cfg['net_trace'] is not None:
+            pattern = 'e1000e_*' if cfg['net_nic'] == 'e1000e' else 'e1000*'
+            trace_path = Path(cfg['net_trace']) if cfg['net_trace'] else output / 'trace.log'
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            extra += ['-trace', 'enable=%s,file=%s' % (pattern, trace_path)]
+        elf = None
+        if cfg['elf']:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tests' / 'net'))
+            from footprint import Elf
+            elf = Elf(str(cfg['elf']))
+            extra += ['-gdb', 'unix:%s,server=on,wait=off' % gdb_path, '-S']
+        process, _ = launch(cfg, str(output), extra_argv=extra,
+                            stderr_path=str(errors))
+        selector = selectors.DefaultSelector()
+        qmp = None
+        dumps = None
+        failed = True
+        try:
+            qmp = connect_qmp(str(output / 'qmp.sock'), process)
+            if cfg['keep_dumps']:
+                dumps = Dumps(qmp, output / 'dumps', cfg['dump_interval'])
+                dumps.start()
+            console_redraws = {}
+            for _ in range(cfg['net_targets']):
+                link = server.accept()
+                console_redraws[link] = 0
+                selector.register(link, selectors.EVENT_READ, 'ethernet')
+            server.close_listener()
+            debugger = None
+            if elf:
+                debugger = Gdb(gdb_path)
+                symbol = elf.symbols()['net_resume']['value']
+                # QEMU's Linux entry loads at 1 MiB. Memtest chooses 4 MiB for
+                # x86_64's upper resident region, or low usable RAM for i586.
+                bases = (0x100000, 0x400000, 0x1000, 0x10000)
+                breakpoints = {base + symbol: base for base in bases}
+                for address in breakpoints:
+                    if debugger.request('Z1,%x,1' % address) != 'OK':
+                        die(EXIT_NOPROGRESS, 'cannot set relocation breakpoint')
+                selector.register(debugger.socket, selectors.EVENT_READ, 'debugger')
+                debugger.resume()
+            deadline = time.monotonic() + cfg['net_timeout']
+            console_start = None
+            while time.monotonic() < deadline:
+                for key, _ in selector.select(0.2):
+                    if key.data == 'debugger':
+                        stop_reply = debugger.event()
+                        if stop_reply is None:
+                            continue
+                        if stop_reply.startswith(('W', 'X')):
+                            selector.unregister(debugger.socket)
+                            continue
+                        if not stop_reply.startswith(('T05', 'S05')):
+                            die(EXIT_NOPROGRESS, 'unexpected debugger stop %s' % stop_reply)
+                        pc = int.from_bytes(bytes.fromhex(debugger.request('p' + debugger.pc_register)), 'little')
+                        if pc not in breakpoints:
+                            die(EXIT_NOPROGRESS, 'unexpected relocation PC %x' % pc)
+                        relocation_hits.append(breakpoints[pc])
+                        if debugger.request('z1,%x,1' % pc) != 'OK':
+                            die(EXIT_NOPROGRESS, 'cannot clear relocation breakpoint')
+                        debugger.resume()
+                        continue
+                    link = key.fileobj
+                    try:
+                        chunk = link.recv(65536)
+                    except ConnectionResetError:
+                        chunk = b''
+                    if not chunk:
+                        selector.unregister(link)
+                        continue
+                    for payload in server.feed(link, chunk):
+                        if cfg['net_mode'] == 'console':
+                            if not payload.startswith(b'\x1b[') or len(payload) > 512:
+                                die(EXIT_NOPROGRESS, 'malformed console datagram')
+                            plain = re.sub(rb'\x1b\[[0-9;]*[Hm]', b'', payload)
+                            if b'\x1b' in plain:
+                                die(EXIT_NOPROGRESS, 'incomplete ANSI escape sequence')
+                            if payload.startswith(b'\x1b[1;1H') and b'Memtest86+' in plain:
+                                console_redraws[link] += 1
+                            console_start = console_start or time.monotonic()
+                if process.poll() is not None and not selector.get_map():
+                    break
+                if console_start and time.monotonic() - console_start >= 12:
+                    break
+            if cfg['net_mode'] == 'log':
+                if not any(b' ev=done passes=1 status=pass' in p for p in server.payloads):
+                    die(EXIT_NOPROGRESS, 'no final UDP record')
+                try:
+                    rc = process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    die(EXIT_NOPROGRESS, 'maxpasses did not reboot')
+                if rc != 0:
+                    die(EXIT_NOPROGRESS, 'maxpasses exited with status %d' % rc)
+                serial_lines = mtnet.mtlog_lines(serial.read_bytes())
+                for captured in server.per_link.values():
+                    wire_lines = mtnet.mtlog_lines(b''.join(captured))
+                    mtnet.validate_log(wire_lines, expect_reboot=False)
+                    mtnet.compare_logs(wire_lines, serial_lines)
+                if not any(b' ev=test_end test=1' in p for p in server.payloads):
+                    die(EXIT_NOPROGRESS, 'no test_end record')
+            else:
+                elapsed = time.monotonic() - console_start if console_start else 0
+                if not console_start or elapsed < 10:
+                    die(EXIT_NOPROGRESS, 'console capture too short')
+                for captured in server.per_link.values():
+                    mtnet.check_console(captured, min_datagrams=0, min_redraws=2,
+                                        min_seconds=0)
+                mtnet.check_console(server.payloads, min_datagrams=50,
+                                    min_redraws=0, min_seconds=10, elapsed=elapsed)
+            if elf and len(set(relocation_hits)) < 2:
+                die(EXIT_NOPROGRESS, 'did not observe service at two resident image bases')
+            result = dict(nic=cfg['net_nic'], mode=cfg['net_mode'],
+                          gateway=cfg['net_gateway'], targets=cfg['net_targets'],
+                          frames=len(server.packets), datagrams=len(server.payloads),
+                          relocation_bases=sorted(set(relocation_hits)),
+                          serial_byte_match=cfg['net_mode'] == 'log',
+                          maxpasses_reboot=cfg['net_mode'] == 'log',
+                          iommu=cfg['net_iommu'], pcap=cfg['net_pcap'],
+                          trace=str(trace_path) if trace_path else None, status='pass')
+            (output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+            failed = False
+            return result
+        finally:
+            if dumps:
+                dumps.finish()
+            if failed:
+                screendump(qmp, output / 'failure.ppm')
+            stop(process, qmp)
+            selector.close()
+            server.close()
+            server.write_artifacts(output)
+
+
+# ---------------------------------------------------------------------------
 # main
 
 def main(argv=sys.argv[1:]):
@@ -1910,6 +2243,15 @@ def main(argv=sys.argv[1:]):
         cfg['cmdline'] = args.cmdline
         cfg['_raw'] = args.raw_qemu or ''
         cfg['json'] = args.json
+        cfg['elf'] = args.elf
+        cfg['net_mode'] = args.net_mode
+        cfg['net_targets'] = args.net_targets
+        cfg['net_short'] = args.net_short
+        cfg['net_gateway'] = args.net_gateway
+        cfg['net_pcap'] = args.net_pcap
+        cfg['net_trace'] = args.net_trace
+        cfg['net_iommu'] = args.net_iommu
+        cfg['net_timeout'] = args.net_timeout
 
         # --dump-qemu-cmd: print and exit, no preflight/build needed
         if args.dump_qemu_cmd:
@@ -1922,6 +2264,29 @@ def main(argv=sys.argv[1:]):
             preflight_passthrough(cfg)
             do_debug(cfg)
             return 0
+
+        if args.mode == 'net':
+            if args.arch not in ('i586', 'x86_64'):
+                die(EXIT_USAGE, 'net mode supports i586 and x86_64 only')
+            cfg['bootmode'] = 'kernel'
+            cfg['no_reboot'] = True
+            cfg['ram'] = args.ram if args.ram is not None else 64
+            cfg['smp'] = (2, 1, 1)
+            preflight(cfg)
+            ensure_built(cfg)
+            if args.output_dir:
+                wd = args.output_dir
+                os.makedirs(wd, exist_ok=True)
+            else:
+                wd = tempfile.mkdtemp(prefix='mtqemu-net-%s-' % cfg['arch'])
+            cfg['workdir'] = wd
+            res = do_net(cfg)
+            if args.json:
+                print(json.dumps(res, indent=2))
+            else:
+                print('RESULT: pass (net) nic=%s mode=%s targets=%d'
+                      % (res['nic'], res['mode'], res['targets']))
+            return EXIT_OK
 
         # smoke / run
         preflight(cfg)
@@ -1957,6 +2322,9 @@ def main(argv=sys.argv[1:]):
     except Fail as e:
         print('mtqemu: error: %s' % e.msg, file=sys.stderr)
         return e.code
+    except (mtnet.TraceError, mtnet.NetError) as e:
+        print('mtqemu: error: %s' % e, file=sys.stderr)
+        return EXIT_NOPROGRESS
     except KeyboardInterrupt:
         return 130
 

@@ -3,8 +3,9 @@
 `mtqemu.py` runs memtest86+ under QEMU headlessly by default: it builds the
 chosen port, stages boot media, boots the guest, watches the screen via QMP
 screendumps and either reports sustained test activity (smoke mode), sets up
-a GDB debugging session (debug mode), or boots the guest in a visible GUI
-window and lets you interact with it (run mode).
+a GDB debugging session (debug mode), boots the guest in a visible GUI window
+and lets you interact with it (run mode), or validates loopback netconsole
+traffic (net mode).
 
     python3 tools/mtqemu.py                     # smoke on x86_64, UEFI + ESP
     python3 tools/mtqemu.py -a i586             # smoke on i586, floppy (BIOS)
@@ -13,6 +14,7 @@ window and lets you interact with it (run mode).
     python3 tools/mtqemu.py debug               # GDB session (UEFI, port 1234)
     python3 tools/mtqemu.py run                 # interactive GUI window
     python3 tools/mtqemu.py run --keys c,c --key-delay 2,1
+    python3 tools/mtqemu.py net --nic e1000   # loopback netconsole validation
 
 All four ports (i586, x86_64, aarch64, loongarch64) are supported. Only
 python3 (no third-party modules) plus the external tools listed below are
@@ -117,6 +119,32 @@ headless session:
 
     python3 tools/mtqemu.py run --display none -t 40 --keys c,c --key-delay 2,1
 
+### net
+
+Boots a kernel image with a loopback-only QEMU socket network and validates
+netconsole output. `--nic` accepts one of `e1000`, `e1000e`, `igb` or `rtl8139`
+(default `e1000`); `--net-mode log` checks MTLOG records and
+`--net-mode console` checks ANSI console datagrams. The harness answers ARP
+inside the emulated link, compares wire MTLOG records with `serial.log`,
+requires the final pass record and maxpasses reboot, and can prove relocation
+with `--elf`. `--net-targets 2` creates two guest NIC/netconsole targets;
+`--net-gateway` uses 192.0.2.254 as the ARP neighbor; `--net-pcap` writes one
+`capture-nN.pcap` per link; `--net-trace` enables QEMU net tracing (optional
+output path, default `<output>/trace.log`); and
+`--net-iommu` adds an Intel vIOMMU (forces q35 unless `--machine` says
+otherwise).
+
+    python3 tools/mtqemu.py net --image build/x86_64/mt86plus \
+      --elf build/x86_64/memtest_shared --output-dir /tmp/opencode/net-e1000
+    python3 tools/mtqemu.py net --nic rtl8139 --net-targets 2 \
+      --net-gateway --net-pcap --output-dir /tmp/opencode/net-rtl
+    python3 tools/mtqemu.py net --nic e1000e --net-iommu --net-trace \
+      --output-dir /tmp/opencode/net-e1000e
+
+The image must be built with `NETWORK=1`. Artifacts are `result.json`,
+`frames.bin`, `udp.bin`, `serial.log`, optional `capture-nN.pcap` and
+`trace.log`, plus `qemu.stderr`.
+
 ## Options
 
 | option | meaning |
@@ -145,6 +173,12 @@ headless session:
 | `--key-delay INITIAL,BETWEEN` | run mode: seconds before the first key after first paint and between keys (default `1.5,0.5`) |
 | `--raw-qemu "…"` | tokens appended to the QEMU command line (escape hatch for `-accel`, `-numa dist`, `-acpitable`, ...); works in smoke, run *and* debug mode — see [Extra devices](#extra-devices-for-feature-branch-development) |
 | `--clean` | debug mode: remove all debug artifacts (`make clean` included) |
+| `--net-mode {log,console}` | net mode: validate MTLOG or console datagrams (default `log`) |
+| `--net-targets {1,2}` | net mode: number of guest NIC/netconsole targets (default 1) |
+| `--net-gateway` | net mode: use 192.0.2.254 as the ARP neighbor |
+| `--net-pcap` / `--net-trace [PATH]` | net mode: QEMU filter-dump capture / net tracing |
+| `--net-iommu` / `--net-timeout SEC` | net mode: add Intel vIOMMU / capture timeout |
+| `--elf PATH` | net mode: prove relocation with hardware breakpoints |
 | `--dump-qemu-cmd` | print the exact QEMU command line and exit |
 
 `--dump-qemu-cmd` is useful to replay a failed boot by hand.
@@ -236,6 +270,29 @@ when the guest itself never transmits (slirp then ARPs for the guest IP).
 Between two VMs or against a host-side peer process, use `-netdev
 socket,...`.
 
+### Netconsole capture from a physical or VFIO NIC
+
+`tools/mtqemu.py net` uses the reusable `PacketServer` from `tools/mtnet.py`
+for QEMU socket links. For a physical or VFIO NIC, `tools/mttrace.py network`
+listens for UDP netconsole traffic on the host. It is passive: it does not
+answer ARP, so assign the netconsole destination address to the host (or
+route it) and let the host OS/router answer ARP:
+
+    sudo ip addr add 192.0.2.1/24 dev eth1   # only if not already routed
+    python3 tools/mttrace.py network --bind 192.0.2.1 --port 6666 \
+      --source-ip 192.0.2.2 --output /tmp/opencode/net-hw
+
+Add `--pcap --pcap-iface eth1` for a passive `AF_PACKET` capture (needs root
+or `CAP_NET_RAW`). `--mode log` validates MTLOG and `--mode console` validates
+ANSI netconsole datagrams. `--expect-reboot` requires a second `ev=start`
+after `ev=done`. Artifacts are `udp.bin`, `mtlog.log`, `result.json` and
+optionally `capture.pcap`. Use `--source-port` to reject unrelated UDP
+traffic and run a separate `mttrace.py serial` instance when you need both
+network and serial evidence.
+
+`mttrace.py check --input mtlog.log` validates a saved MTLOG capture without
+capturing live traffic.
+
 ### USB MSD from an image or block device (exFAT tests)
 
 Create a raw backing file and present it as a writable USB mass storage
@@ -314,8 +371,21 @@ path, for example:
 QEMU's `-serial file:` is the emulated 16550 and is unrelated to the USB
 adapter. To automate capture, connect the guest adapter's TX/GND to a second
 USB serial adapter on the host (921600 8N1; CH341 is configured for
-923077), then read the host adapter with e.g. `socat`/`stty` + `cat`. This
-is a manual hardware setup; no helper script is provided.
+923077), then use the host-side helper:
+
+    python3 tools/mttrace.py serial --list
+    python3 tools/mttrace.py serial --vidpid 1a86:7523 --baud 921600 \
+      --output /tmp/opencode/usb-serial
+
+Use `--device /dev/ttyUSB0` instead of `--vidpid` when several adapters are
+present; platform `ttyS*` ports require `--device`. `--mode log` validates
+MTLOG and `--mode console` captures raw console output. `--timeout SEC`,
+`--idle-timeout SEC`, `--append` and `--tee` are available for unattended
+runs; `--expect-reboot` requires a second `ev=start` after `ev=done`.
+Artifacts are `serial.log`, `mtlog.log` and `result.json`. The helper reads
+the host-side adapter only;
+the adapter passed to the guest is driven by the guest driver and cannot be
+captured from the same host device node.
 
 ### Emulated USB serial devices
 
@@ -389,9 +459,14 @@ guest BDF in the real target:
 VFIO traffic bypasses QEMU, so `-netdev socket` and `-object filter-dump`
 cannot observe it. For automation, connect the passed-through NIC port to a
 physical peer (a second port on the same NIC, a host NIC, an isolated switch,
-or another machine) and capture/respond on that peer. QEMU's network
-backends cannot bridge VFIO traffic to a socket. This is a manual hardware
-setup; no helper script is provided.
+or another machine) and run the passive host capture on that peer:
+
+    sudo ip addr add 192.0.2.1/24 dev eth1   # if the host must own the target IP
+    python3 tools/mttrace.py network --bind 192.0.2.1 --port 6666 \
+      --pcap --pcap-iface eth1 --output /tmp/opencode/net-hw
+
+`mttrace.py network` does not answer ARP; the host OS/router does. QEMU's
+network backends still cannot bridge VFIO traffic to a socket.
 
 VFIO under the default TCG accelerator is hardware-dependent. If it fails on
 your machine, try `--accel kvm` and report the difference.
@@ -427,6 +502,12 @@ extra devices already attached:
   all ports with the default xHCI, but only x86_64 is formally validated.
   Mocks additionally need `raw_gadget`/`dummy_hcd` and are not exercised by
   CI.
+* **Host netconsole capture**: `tools/mttrace.py network --pcap` needs root
+  or `CAP_NET_RAW`; the passive UDP path and physical/VFIO hardware are not
+  exercised by CI.
+* **USB serial capture**: `tools/mttrace.py serial` needs a host USB serial
+  adapter and a two-adapter loopback for guest output; it is not exercised
+  by CI. `--usb-mock` captures the same output without hardware.
 * **loongarch64**: boots to the memtest UI, then the framebuffer freezes
   (CPU stays alive; `system/io.h` LA `__outb/__inb` uses the Loongson
   IO_PROT region which QEMU's `la464` virt machine does not emulate).
