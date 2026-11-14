@@ -138,9 +138,13 @@ void heap_init(void)
 #if defined(__i386__) || defined (__x86_64__)
     uintptr_t low_memory_heap = PAGE_C(1, MB);
     uintptr_t heap_limit = PAGE_C(4,GB);
-#elif defined(__loongarch_lp64) || defined(__powerpc64__)
+#elif defined(__loongarch_lp64)
     uintptr_t low_memory_heap = PAGE_C(256, MB);
     uintptr_t heap_limit = PAGE_C(4,GB);
+#elif defined(__powerpc64__)
+    // PCI devices can only be given access to the first 2GB of RAM.
+    uintptr_t low_memory_heap = PAGE_C(256, MB);
+    uintptr_t heap_limit = PAGE_C(2,GB);
 #elif defined(__aarch64__)
     // RAM may start well above 0, so make the heap limits relative to the
     // start of RAM. If RAM starts below 3GB, keep the heap below an absolute

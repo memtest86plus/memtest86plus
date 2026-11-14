@@ -10,6 +10,7 @@
  * values passed by reference.
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -86,6 +87,35 @@ uint32_t opal_pci_config_read(uint64_t phb_id, uint32_t bdfn, uint32_t offset, i
  * space of a PCI function.
  */
 void opal_pci_config_write(uint64_t phb_id, uint32_t bdfn, uint32_t offset, int size, uint32_t value);
+
+/**
+ * Returns a PCI host bridge's tables to their initial state, in which none
+ * of the devices behind it can access memory. Returns true on success.
+ */
+bool opal_pci_reset_tables(uint64_t phb_id);
+
+/**
+ * Resets the devices behind a PCI host bridge, by asserting the reset signal
+ * to its slot, and waits for the link to them to come back up. The devices
+ * lose their configuration. Returns true on success.
+ */
+bool opal_pci_reset_slot(uint64_t phb_id);
+
+/**
+ * Puts all the devices behind a PCI host bridge in the given group. Returns
+ * true on success.
+ */
+bool opal_pci_set_pe_all(uint64_t phb_id, uint64_t pe_number);
+
+/**
+ * Allows the devices in the given group behind a PCI host bridge to access
+ * memory through the given translation table, which covers PCI addresses
+ * from 0 upwards. Each 8 byte big-endian entry in the table gives the CPU
+ * address of a page of the given size, with the low two bits set if the
+ * page can be read and written. The table size is in bytes and must be a
+ * power of two, at least 4KB. Returns true on success.
+ */
+bool opal_pci_map_dma_window(uint64_t phb_id, uint64_t pe_number, uint64_t table_addr, uint64_t table_size, uint64_t page_size);
 
 /**
  * Reboots the machine. Returns only on failure.

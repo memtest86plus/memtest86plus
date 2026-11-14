@@ -27,13 +27,32 @@
 #define OPAL_PCI_CONFIG_WRITE_BYTE  16
 #define OPAL_PCI_CONFIG_WRITE_HALF  17
 #define OPAL_PCI_CONFIG_WRITE_WORD  18
+#define OPAL_PCI_SET_PE         31
+#define OPAL_PCI_SET_PELTV      32
 #define OPAL_START_CPU          41
 #define OPAL_QUERY_CPU_STATUS   42
+#define OPAL_PCI_MAP_DMA_WINDOW 44
+#define OPAL_PCI_RESET          49
+#define OPAL_PCI_POLL           62
 #define OPAL_REINIT_CPUS        70
 
 // The terminal number of the OPAL console.
 
 #define OPAL_TERMINAL           0
+
+// Arguments to OPAL_PCI_SET_PE and OPAL_PCI_SET_PELTV.
+
+#define OPAL_PCI_BUS_ANY            0
+#define OPAL_IGNORE_RID_DEVICE      0
+#define OPAL_IGNORE_RID_FUNCTION    0
+#define OPAL_MAP_PE                 1
+#define OPAL_ADD_PE_TO_DOMAIN       1
+
+// Arguments to OPAL_PCI_RESET.
+
+#define OPAL_RESET_PCI_FUNDAMENTAL  5
+#define OPAL_RESET_PCI_IODA_TABLE   6
+#define OPAL_ASSERT_RESET           1
 
 // How many times to poll the firmware for buffer space before giving up on
 // (the rest of) a console write.
@@ -181,6 +200,62 @@ void opal_pci_config_write(uint64_t phb_id, uint32_t bdfn, uint32_t offset, int 
                    : size == 2 ? OPAL_PCI_CONFIG_WRITE_HALF
                    :             OPAL_PCI_CONFIG_WRITE_WORD;
     (void)opal_call(phb_id, bdfn, offset, value, 0, 0, 0, token);
+}
+
+bool opal_pci_reset_tables(uint64_t phb_id)
+{
+    if (!opal_available()) return false;
+
+    return opal_call(phb_id, OPAL_RESET_PCI_IODA_TABLE, OPAL_ASSERT_RESET, 0, 0, 0, 0, OPAL_PCI_RESET) == OPAL_SUCCESS;
+}
+
+// Waits for the firmware to finish what it is doing to a PCI slot. A positive
+// status is the time to wait, in milliseconds, before asking it to carry on.
+static int64_t wait_for_pci_slot(uint64_t phb_id, int64_t status)
+{
+    for (int i = 0; status > 0 && i < 1000; i++) {
+        usleep(1000 * (status < 1000 ? status : 1000));
+        status = opal_call(phb_id, 0, 0, 0, 0, 0, 0, OPAL_PCI_POLL);
+    }
+    return status;
+}
+
+bool opal_pci_reset_slot(uint64_t phb_id)
+{
+    if (!opal_available()) return false;
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int64_t status = opal_call(phb_id, OPAL_RESET_PCI_FUNDAMENTAL, OPAL_ASSERT_RESET, 0, 0, 0, 0, OPAL_PCI_RESET);
+        if (wait_for_pci_slot(phb_id, status) == OPAL_SUCCESS) {
+            return true;
+        }
+        // The firmware refuses if it was still part way through bringing
+        // the slot up when we were started. Let it finish, and try again.
+        (void)wait_for_pci_slot(phb_id, 1);
+    }
+    return false;
+}
+
+bool opal_pci_set_pe_all(uint64_t phb_id, uint64_t pe_number)
+{
+    if (!opal_available()) return false;
+
+    if (opal_call(phb_id, pe_number, 0, OPAL_PCI_BUS_ANY, OPAL_IGNORE_RID_DEVICE, OPAL_IGNORE_RID_FUNCTION,
+                  OPAL_MAP_PE, OPAL_PCI_SET_PE) != OPAL_SUCCESS) {
+        return false;
+    }
+    // An error in the group only needs to stop the group itself.
+    return opal_call(phb_id, pe_number, pe_number, OPAL_ADD_PE_TO_DOMAIN, 0, 0, 0, OPAL_PCI_SET_PELTV) == OPAL_SUCCESS;
+}
+
+bool opal_pci_map_dma_window(uint64_t phb_id, uint64_t pe_number, uint64_t table_addr, uint64_t table_size, uint64_t page_size)
+{
+    if (!opal_available()) return false;
+
+    // Each group of devices has two windows, selected by bit 59 of the PCI
+    // address. We only use the first. The table has a single level.
+    uint64_t window_id = pe_number << 1;
+    return opal_call(phb_id, pe_number, window_id, 1, table_addr, table_size, page_size, OPAL_PCI_MAP_DMA_WINDOW) == OPAL_SUCCESS;
 }
 
 void opal_reboot(void)

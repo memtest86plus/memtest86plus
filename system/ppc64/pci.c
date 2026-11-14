@@ -19,7 +19,10 @@
 #include <stdint.h>
 
 #include "fdt.h"
+#include "heap.h"
 #include "opal.h"
+#include "memsize.h"
+#include "unistd.h"
 
 #include "pci.h"
 #include "pcidev.h"
@@ -37,7 +40,22 @@
 #define DEPTH_HOST_BRIDGE       1
 #define MAX_DEPTH               15
 
+#define PCI_VENDOR_ID_REG       0x00
 #define PCI_COMMAND_REG         0x04
+#define PCI_STATUS_REG          0x06
+#define PCI_CACHE_LINE_REG      0x0c
+#define PCI_HEADER_TYPE_REG     0x0e
+#define PCI_CAP_PTR_REG         0x34
+#define PCI_INT_LINE_REG        0x3c
+#define PCI_BRIDGE_CONTROL_REG  0x3e    // in a PCI-PCI bridge
+
+#define PCI_STATUS_CAP_LIST     0x10
+#define PCI_HEADER_TYPE_MASK    0x7f
+#define PCI_HEADER_TYPE_BRIDGE  0x01
+#define PCI_BRIDGE_CONTROL_RESET 0x40
+#define PCI_CAP_ID_EXPRESS      0x10
+#define PCI_EXP_DEVICE_CONTROL  0x08    // offsets in the PCI Express capability
+#define PCI_EXP_LINK_CONTROL    0x10
 #define PCI_BAR0_REG            0x10
 #define PCI_BAR5_REG            0x24
 #define PCI_MEM_BASE_REG        0x20    // in a PCI-PCI bridge
@@ -54,6 +72,15 @@
 
 #define PCI_RANGE_TYPE_MASK     0x03000000
 #define PCI_RANGE_TYPE_MEM32    0x02000000
+
+// The page size of the table that says which memory devices can access, and
+// the flags in its entries.
+
+#define DMA_PAGE_SHIFT          16
+#define DMA_PAGE_SIZE           ((uint64_t)1 << DMA_PAGE_SHIFT)
+
+#define DMA_ENTRY_READ          0x1
+#define DMA_ENTRY_WRITE         0x2
 
 #define BRIDGE_WINDOW_ALIGN     0x100000
 
@@ -75,7 +102,20 @@ typedef struct {
     window_t    mem64;
     uint64_t    alloc_limit;    // the end of the part of mem32 we allocate from
     uint64_t    alloc_next;     // the end of the next region to be allocated
+    int32_t     reserved_pe;    // the group number the firmware keeps for itself, or -1
+    bool        dma_tried;
+    bool        dma_enabled;    // its devices can access memory
 } host_bridge_t;
+
+// The parts of a device's configuration that we put back after resetting it.
+
+typedef struct {
+    bool        valid;
+    uint32_t    header[16];
+    uint8_t     express_cap;    // the offset of its PCI Express capability, or 0
+    uint16_t    device_control;
+    uint16_t    link_control;
+} saved_config_t;
 
 // What we have learnt about a device tree node from its properties.
 
@@ -84,6 +124,8 @@ typedef struct {
     int             index;      // the host bridge or device added for it, or -1
     bool            has_opal_id;
     uint64_t        opal_id;
+    bool            has_reserved_pe;
+    uint32_t        reserved_pe;
     const uint8_t  *ranges;
     uint32_t        ranges_size;
     window_t        mem64;
@@ -108,12 +150,14 @@ static int              num_devices = 0;
 
 static int              num_virtual_buses = 0;
 
-// The architecture independent drivers (which use the pci.h functions to
-// find their devices) expect a device's PCI memory address to be its CPU
-// address, and to be able to give a device the addresses of buffers in RAM.
-// Neither is true here yet, so we hide all the devices from them.
+static saved_config_t   saved_config[MAX_DEVICES];
 
-static const bool       generic_access = false;
+// The table that says which memory devices can access. It is shared by all
+// the host bridges, and is allocated from the heap, so that it doesn't move
+// when the program relocates itself.
+
+static uint64_t         *dma_table      = NULL;
+static uint64_t         dma_table_size  = 0;    // in bytes
 
 //------------------------------------------------------------------------------
 // Private Functions
@@ -154,6 +198,9 @@ static int add_host_bridge(const node_info_t *node)
     bridge->mem64       = node->mem64;
     bridge->alloc_limit = (mem32.pci_addr + mem32.size) & ~(uint64_t)(BRIDGE_WINDOW_ALIGN - 1);
     bridge->alloc_next  = bridge->alloc_limit;
+    bridge->reserved_pe = node->has_reserved_pe ? (int32_t)node->reserved_pe : -1;
+    bridge->dma_tried   = false;
+    bridge->dma_enabled = false;
     return num_host_bridges++;
 }
 
@@ -218,6 +265,9 @@ static void handle_property(const fdt_walk_t *walk, node_info_t *node)
     if (str_equal(name, "ibm,opal-phbid") && walk->size == 8) {
         node->has_opal_id = true;
         node->opal_id     = fdt_read64(walk->data);
+    } else if (str_equal(name, "ibm,opal-reserved-pe") && walk->size == 4) {
+        node->has_reserved_pe = true;
+        node->reserved_pe     = fdt_read32(walk->data);
     } else if (str_equal(name, "ranges")) {
         node->ranges      = walk->data;
         node->ranges_size = walk->size;
@@ -242,7 +292,7 @@ static void handle_property(const fdt_walk_t *walk, node_info_t *node)
 
 static int find_device(int virtual_bus, int dev, int func)
 {
-    if (!generic_access || dev < 0 || dev >= PCI_MAX_DEV || func < 0 || func >= PCI_MAX_FUNC) {
+    if (dev < 0 || dev >= PCI_MAX_DEV || func < 0 || func >= PCI_MAX_FUNC) {
         return -1;
     }
     for (int i = 0; i < num_devices; i++) {
@@ -391,6 +441,130 @@ static uintptr_t enable_memory(int index, int bar_reg, uintptr_t wanted_size, bo
     return cpu_addr;
 }
 
+// Allows the devices behind a host bridge to access the RAM whose address is
+// below the start of the host bridge's 32-bit PCI memory space, which is the
+// first 2GB on the machines we know. PCI addresses in that range are then
+// the same as CPU addresses. The heap must be within it: see heap_init().
+//
+// A host bridge puts its devices into groups (partitionable endpoints), and
+// holds a description of the memory each group may access. Whatever ran
+// before us may have set those up for its own purposes, so we start by
+// returning them to their initial state. We then put all the devices in one
+// group. One group number is kept by the firmware, to mean a device that
+// hasn't been put in a group: like Linux, we use the number next to it.
+static int dma_pe(const host_bridge_t *bridge)
+{
+    return bridge->reserved_pe > 0 ? bridge->reserved_pe - 1 : 1;
+}
+
+static bool create_dma_table(uint64_t memory_size)
+{
+    uint64_t num_entries = memory_size >> DMA_PAGE_SHIFT;
+    uint64_t size = PAGE_SIZE;
+    while (size < num_entries * sizeof(uint64_t)) {
+        size <<= 1;
+    }
+    uintptr_t addr = heap_alloc(HEAP_TYPE_HM_1, size, size);
+    if (addr == 0) {
+        return false;
+    }
+    dma_table      = (uint64_t *)addr;
+    dma_table_size = size;
+    for (uint64_t i = 0; i < size / sizeof(uint64_t); i++) {
+        dma_table[i] = i < num_entries ? __builtin_bswap64(i << DMA_PAGE_SHIFT | DMA_ENTRY_READ | DMA_ENTRY_WRITE) : 0;
+    }
+    __asm__ __volatile__ ("sync" : : : "memory");
+    return true;
+}
+
+static bool enable_dma(host_bridge_t *bridge)
+{
+    if (!bridge->dma_tried) {
+        bridge->dma_tried = true;
+
+        uint64_t memory_size = bridge->mem32.pci_addr & ~(DMA_PAGE_SIZE - 1);
+        if (bridge->reserved_pe < 0 || memory_size == 0) {
+            return false;
+        }
+        if (dma_table == NULL && !create_dma_table(memory_size)) {
+            return false;
+        }
+        if (memory_size > (dma_table_size / sizeof(uint64_t)) << DMA_PAGE_SHIFT) {
+            return false;
+        }
+        if (opal_pci_reset_tables(bridge->opal_id) && opal_pci_set_pe_all(bridge->opal_id, dma_pe(bridge))) {
+            bridge->dma_enabled = opal_pci_map_dma_window(bridge->opal_id, dma_pe(bridge), (uintptr_t)dma_table,
+                                                          dma_table_size, DMA_PAGE_SIZE);
+        }
+    }
+    return bridge->dma_enabled;
+}
+
+// Makes sure that every PCI-PCI bridge between a device and its host bridge
+// passes on the device's accesses to memory.
+static void enable_bridges_bus_master(int index)
+{
+    for (int bridge = devices[index].parent; bridge >= 0; bridge = devices[bridge].parent) {
+        uint32_t command = device_read(bridge, PCI_COMMAND_REG, 2);
+        if (~command & PCI_COMMAND_MASTER) {
+            device_write(bridge, PCI_COMMAND_REG, 2, command | PCI_COMMAND_MASTER);
+        }
+    }
+}
+
+static void save_config(int index)
+{
+    saved_config_t *saved = &saved_config[index];
+
+    for (int i = 0; i < 16; i++) {
+        saved->header[i] = device_read(index, i * 4, 4);
+    }
+    saved->valid       = saved->header[0] != 0xFFFFFFFF;
+    saved->express_cap = 0;
+    if (saved->valid && (saved->header[1] >> 16 & PCI_STATUS_CAP_LIST)) {
+        uint8_t cap = saved->header[PCI_CAP_PTR_REG / 4] & 0xfc;
+        for (int i = 0; i < 48 && cap >= 0x40; i++) {
+            uint32_t cap_header = device_read(index, cap, 2);
+            if ((cap_header & 0xff) == PCI_CAP_ID_EXPRESS) {
+                saved->express_cap    = cap;
+                saved->device_control = device_read(index, cap + PCI_EXP_DEVICE_CONTROL, 2);
+                saved->link_control   = device_read(index, cap + PCI_EXP_LINK_CONTROL,   2);
+                break;
+            }
+            cap = (cap_header >> 8) & 0xfc;
+        }
+    }
+}
+
+static void restore_config(int index)
+{
+    const saved_config_t *saved = &saved_config[index];
+    if (!saved->valid) {
+        return;
+    }
+    bool is_bridge = (saved->header[PCI_HEADER_TYPE_REG / 4] >> 16 & PCI_HEADER_TYPE_MASK) == PCI_HEADER_TYPE_BRIDGE;
+
+    // The registers we skip, or only write half of, hold status bits that
+    // are cleared by writing to them, or start a self test.
+    device_write(index, PCI_CACHE_LINE_REG, 2, saved->header[PCI_CACHE_LINE_REG / 4] & 0xffff);
+    for (int reg = PCI_BAR0_REG; reg <= 0x30; reg += 4) {
+        if (is_bridge && reg == 0x1c) {
+            device_write(index, reg, 2, saved->header[reg / 4] & 0xffff);
+        } else {
+            device_write(index, reg, 4, saved->header[reg / 4]);
+        }
+    }
+    device_write(index, PCI_INT_LINE_REG, 1, saved->header[PCI_INT_LINE_REG / 4] & 0xff);
+    if (is_bridge) {
+        device_write(index, PCI_BRIDGE_CONTROL_REG, 2, saved->header[PCI_INT_LINE_REG / 4] >> 16 & ~(uint32_t)PCI_BRIDGE_CONTROL_RESET);
+    }
+    if (saved->express_cap != 0) {
+        device_write(index, saved->express_cap + PCI_EXP_DEVICE_CONTROL, 2, saved->device_control);
+        device_write(index, saved->express_cap + PCI_EXP_LINK_CONTROL,   2, saved->link_control);
+    }
+    device_write(index, PCI_COMMAND_REG, 2, saved->header[PCI_COMMAND_REG / 4] & 0xffff);
+}
+
 //------------------------------------------------------------------------------
 // Public Functions
 //------------------------------------------------------------------------------
@@ -497,6 +671,64 @@ void pci_config_write32(int bus, int dev, int func, int reg, uint32_t value)
 uintptr_t pci_alloc_mmio(int bus, int dev, int func, int bar_reg, uintptr_t size)
 {
     return enable_memory(find_device(bus, dev, func), bar_reg, size, true, NULL);
+}
+
+uintptr_t pci_prepare_device(int bus, int dev, int func, int bar_reg)
+{
+    int index = find_device(bus, dev, func);
+    if (index < 0 || !enable_dma(&host_bridges[devices[index].host_bridge])) {
+        return 0;
+    }
+    enable_bridges_bus_master(index);
+    return enable_memory(index, bar_reg, 0, false, NULL);
+}
+
+bool pci_reset_slot(int bus, int dev, int func)
+{
+    int index = find_device(bus, dev, func);
+    if (index < 0) {
+        return false;
+    }
+    int host_bridge = devices[index].host_bridge;
+    host_bridge_t *bridge = &host_bridges[host_bridge];
+
+    // The reset is of everything behind the host bridge. The host bridge's
+    // own bridge device (which has no parent) isn't affected.
+    for (int i = 0; i < num_devices; i++) {
+        saved_config[i].valid = false;
+        if (devices[i].host_bridge == host_bridge && devices[i].parent >= 0) {
+            save_config(i);
+        }
+    }
+
+    if (!opal_pci_reset_slot(bridge->opal_id)) {
+        return false;
+    }
+
+    // Devices must be given 100ms after a reset before they are accessed,
+    // and may take up to a second to respond. Our list has each bridge
+    // before the devices behind it, so restoring in order makes each device
+    // reachable before we come to it.
+    usleep(100 * 1000);
+    for (int i = 0; i < num_devices; i++) {
+        if (saved_config[i].valid) {
+            for (int tries = 0; tries < 100 && (device_read(i, PCI_VENDOR_ID_REG, 2) & 0xffff) != devices[i].vendor_id; tries++) {
+                usleep(10 * 1000);
+            }
+            restore_config(i);
+        }
+    }
+
+    // The reset may have been recorded as an error, which stops the devices
+    // being used. Setting up their access to memory again clears that.
+    bool dma_was_enabled = bridge->dma_enabled;
+    bridge->dma_tried   = false;
+    bridge->dma_enabled = false;
+    if (dma_was_enabled && !enable_dma(bridge)) {
+        return false;
+    }
+
+    return (device_read(index, PCI_VENDOR_ID_REG, 2) & 0xffff) == devices[index].vendor_id;
 }
 
 void lpc_outb(uint8_t cmd __attribute__((unused)), uint8_t data __attribute__((unused)))
