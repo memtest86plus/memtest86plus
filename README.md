@@ -96,6 +96,19 @@ directly by a 64-bit UEFI firmware (if named `mt86plus.efi`, or as
 `EFI/BOOT/BOOTAA64.EFI` on removable media). UEFI is the only supported boot
 method on this architecture.
 
+### To build a PowerPC 64-bit little-endian (ppc64le) image
+
+Change directory into the `build/ppc64le` directory and type `make`. When not
+building on a ppc64le host, the Makefile defaults to the
+`powerpc64le-linux-gnu-` cross toolchain; pass `CC=`, `LD=` and `OBJCOPY=`
+overrides if yours is named differently. The result is a `mt86plus` ELF image
+file for OpenPOWER machines that use the OPAL (skiboot) firmware, such as the
+Raptor Talos II and Blackbird. It can be loaded with `kexec` from the
+Petitboot shell or from Linux (`kexec -l mt86plus` followed by `kexec -e`),
+or started directly by the firmware (for example with QEMU:
+`qemu-system-ppc64 -M powernv9 -nographic -kernel mt86plus`). See
+[PowerPC Support Status](#powerpc-ppc64le-support-status).
+
 ### To build a LoongArch64 64-bit image
 
 #### x86-64 Linux environment
@@ -352,6 +365,9 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
     * single message scroll (only when scroll lock enabled)
   * Escape
     * exits the test and reboots the machine
+  * Ctrl-L (serial console only)
+    * clears and redraws the whole screen (useful after resizing the terminal,
+      or attaching to the console part way through a test)
 
 Note that testing is stalled when scroll lock is enabled and the scroll region
 is full.
@@ -818,6 +834,45 @@ Not supported yet, or known limitations:
 
   * No memory module (SPD), ECC or temperature information
   * Apple Silicon Macs cannot run Memtest86+ natively
+
+### PowerPC (ppc64le) Support Status
+
+PowerPC support is experimental. It targets OpenPOWER machines running the
+OPAL (skiboot) firmware in hypervisor mode. These machines have no UEFI or
+ACPI: the hardware is described by a device tree, and Memtest86+ uses OPAL
+firmware calls for its console, to start the other CPUs, and to reach PCI
+devices.
+
+Tested and working:
+
+  * QEMU virtual machines (`powernv9` machine), started directly by the
+    firmware with `-kernel`
+  * Raptor Blackbird (POWER9), loaded with `kexec` from the Petitboot shell
+    and from Linux. A pass over 64GB of memory takes about two hours on an
+    8 core CPU
+  * The firmware (OPAL) console, which is normally the BMC's serial console.
+    It is always enabled
+  * A display on the ASPEED AST2500 graphics device found on these machines'
+    motherboards (which may need to be enabled by a switch or jumper), and
+    on the QEMU `bochs-display` device
+  * USB keyboards on XHCI controllers (and on EHCI and OHCI controllers in
+    QEMU)
+
+Not tested yet:
+
+  * Machines other than the Blackbird, including ones with more than one CPU
+    socket, and POWER10 CPUs
+
+Not supported yet, or known limitations:
+
+  * The display and USB keyboards need a POWER9 or later CPU. On older CPUs
+    only the firmware console is available
+  * There is no display on add-in graphics cards
+  * The first 64KB of memory (which holds the exception vectors) is not tested
+  * No memory module (SPD), ECC or temperature information, no memory
+    bandwidth measurement, and no NUMA-aware testing
+  * Test 5 uses scalar code only (no VSX kernel)
+  * Guests of a hypervisor (pseries / PowerVM / KVM) are not supported
 
 ## Code Contributions
 
