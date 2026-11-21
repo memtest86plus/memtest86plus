@@ -18,6 +18,7 @@
 #define MSR_ME          0x1000      // machine check enable
 #define MSR_FP          0x2000      // floating point available
 #define MSR_EE          0x8000      // external interrupt enable
+#define MSR_VEC         0x02000000  // vector (AltiVec) facility available
 
 // Special purpose register numbers.
 
