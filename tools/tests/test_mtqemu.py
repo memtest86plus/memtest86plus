@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -9,6 +10,32 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import mtqemu
 
+
+def make_pci(root, bdf='0000:07:00.0', group='42', driver='vfio-pci'):
+    dev = root / 'bus' / 'pci' / 'devices' / bdf
+    dev.mkdir(parents=True)
+    (dev / 'class').write_text('0x020000\n')
+    group_dir = root / 'kernel' / 'iommu_groups' / group
+    (group_dir / 'devices').mkdir(parents=True)
+    os.symlink(dev, group_dir / 'devices' / bdf)
+    os.symlink(group_dir, dev / 'iommu_group')
+    drv = root / 'bus' / 'pci' / 'drivers' / driver
+    drv.mkdir(parents=True, exist_ok=True)
+    os.symlink(drv, dev / 'driver')
+    vfio = root / 'dev' / 'vfio'
+    vfio.mkdir(parents=True)
+    (vfio / 'vfio').touch()
+    (vfio / group).touch()
+    return dev, group_dir, vfio
+
+
+def add_group_member(root, group_dir, bdf, driver):
+    dev = root / 'bus' / 'pci' / 'devices' / bdf
+    dev.mkdir(parents=True)
+    os.symlink(dev, group_dir / 'devices' / bdf)
+    drv = root / 'bus' / 'pci' / 'drivers' / driver
+    drv.mkdir(parents=True, exist_ok=True)
+    os.symlink(drv, dev / 'driver')
 
 
 def add_usb(root, name, vendor, product):
@@ -132,6 +159,78 @@ class UsbMockTests(unittest.TestCase):
                 mtqemu.find_usb_mock_device(0x1a86, 0x7523, {'1-1'}, str(root)))
             self.assertIsNone(
                 mtqemu.find_usb_mock_device(0x10c4, 0xea60, set(), str(root)))
+
+
+class PciHostTests(unittest.TestCase):
+    def test_bdf_normalization(self):
+        self.assertEqual(
+            mtqemu.normalize_pci_host(['07:00.0', '0000:07:00.1']),
+            ['0000:07:00.0', '0000:07:00.1'])
+
+    def test_rejects_bad_bdf(self):
+        for spec in ('7:0.0', '0000:07:00.8', '0000:07:00', '0000:07:00.0junk'):
+            with self.subTest(spec=spec):
+                with self.assertRaises(mtqemu.Fail):
+                    mtqemu.normalize_pci_host([spec])
+
+    def test_rejects_duplicate(self):
+        with self.assertRaises(mtqemu.Fail):
+            mtqemu.normalize_pci_host(['07:00.0', '0000:07:00.0'])
+
+    def test_arch_guard(self):
+        with self.assertRaises(mtqemu.Fail):
+            mtqemu.build_config(arch='aarch64', pci_host=['0000:07:00.0'])
+
+    def test_build_config(self):
+        cfg = mtqemu.build_config(
+            arch='x86_64', usb_host=['1a86:7523'], pci_host=['07:00.0'])
+        self.assertEqual(cfg['machine'], 'q35')
+        self.assertEqual(cfg['pci_host'], ['0000:07:00.0'])
+        self.assertEqual(cfg['usb_host'][0]['qemu'],
+                         'vendorid=0x1a86,productid=0x7523')
+
+    def test_problems_and_warnings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dev, group_dir, vfio = make_pci(root)
+            self.assertEqual(
+                mtqemu.pci_host_problems('0000:07:00.0', str(root), str(vfio)), [])
+            self.assertEqual(mtqemu.pci_host_warnings('0000:07:00.0', str(root)), [])
+
+            (dev / 'class').write_text('0x030000\n')
+            self.assertTrue(mtqemu.pci_host_warnings('0000:07:00.0', str(root)))
+
+            add_group_member(root, group_dir, '0000:07:00.1', 'e1000e')
+            problems = mtqemu.pci_host_problems(
+                '0000:07:00.0', str(root), str(vfio))
+            self.assertTrue(any('member 0000:07:00.1' in p for p in problems))
+
+    def test_missing_iommu_and_wrong_driver(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dev, _, vfio = make_pci(root)
+            (dev / 'iommu_group').unlink()
+            problems = mtqemu.pci_host_problems(
+                '0000:07:00.0', str(root), str(vfio))
+            self.assertTrue(any('IOMMU group' in p for p in problems))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dev, _, vfio = make_pci(root)
+            (dev / 'driver').unlink()
+            other = root / 'bus' / 'pci' / 'drivers' / 'e1000e'
+            other.mkdir(parents=True)
+            os.symlink(other, dev / 'driver')
+            problems = mtqemu.pci_host_problems(
+                '0000:07:00.0', str(root), str(vfio))
+            self.assertTrue(any('not vfio-pci' in p for p in problems))
+
+    def test_argv(self):
+        cfg = {'pci_host': ['0000:07:00.0', '0000:07:00.1']}
+        self.assertEqual(
+            mtqemu.pci_host_argv(cfg),
+            ['-device', 'vfio-pci,host=0000:07:00.0',
+             '-device', 'vfio-pci,host=0000:07:00.1'])
 
 
 if __name__ == '__main__':

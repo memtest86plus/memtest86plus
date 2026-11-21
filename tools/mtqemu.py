@@ -21,6 +21,7 @@ Examples:
   python3 tools/mtqemu.py -a x86_64 --usb-msd /tmp/opencode/usb-msd.img
   python3 tools/mtqemu.py -a x86_64 --usb-host 1a86:7523
   python3 tools/mtqemu.py -a x86_64 --usb-mock ch340
+  python3 tools/mtqemu.py -a x86_64 --pci-host 0000:07:00.0
   python3 tools/mtqemu.py debug                gdb session (UEFI, port 1234)
   python3 tools/mtqemu.py debug -a x86_64 --bootmode floppy --gdb-cmd gdb
   python3 tools/mtqemu.py run                  interactive session (GUI window)
@@ -86,6 +87,9 @@ USB_HOST_SELECTORS = {
     'vendorid', 'productid', 'hostbus', 'hostport', 'hostaddr',
     'hostdevice', 'serial',
 }
+PCI_BDF_RE = re.compile(
+    r'^(?:([0-9a-fA-F]{1,4}):)?([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-7])$')
+
 EXIT_OK = 0
 EXIT_USAGE = 1
 EXIT_BOOTFAIL = 2
@@ -94,6 +98,15 @@ EXIT_BUILDFAIL = 4
 
 TCG = ['-accel', 'tcg,split-wx=on']
 DEFAULT_ACCEL = 'tcg,split-wx=on'
+
+# Shared NIC table used by --nic and by tests/net/qemu_net_test.py.
+# machine is the preferred QEMU machine for the device.
+NICS = {
+    'e1000':   {'device': 'e1000',   'machine': 'q35'},
+    'e1000e':  {'device': 'e1000e',  'machine': 'q35'},
+    'igb':     {'device': 'igb',     'machine': 'q35'},
+    'rtl8139': {'device': 'rtl8139', 'machine': 'pc'},
+}
 
 # session directive: keep all scratch work under /tmp/opencode when it exists
 if os.path.isdir('/tmp/opencode'):
@@ -256,6 +269,8 @@ def parse_args(argv):
                    help='kernel bootmode image (default: build/<arch>/mt86plus)')
     p.add_argument('--no-reboot', action='store_true',
                    help='add -no-reboot (exit QEMU instead of rebooting the guest)')
+    p.add_argument('--nic', action='append', choices=sorted(NICS), metavar='NAME',
+                   help='add a user-mode NIC (repeatable): ' + ', '.join(sorted(NICS)))
     p.add_argument('--usb-msd', action='append', default=[], metavar='PATH',
                    help='attach a raw disk image or block device as a writable USB mass storage device (repeatable, max %d)' % MAX_USB_MSD)
     p.add_argument('--usb-host', action='append', default=[], metavar='SPEC',
@@ -263,6 +278,8 @@ def parse_args(argv):
     p.add_argument('--usb-mock', action='append', default=[], metavar='NAME',
                    help='start a raw-gadget USB serial mock and attach it to the guest (repeatable, max %d): %s'
                         % (MAX_USB_MOCK, ', '.join(sorted(USB_MOCK_BACKENDS))))
+    p.add_argument('--pci-host', action='append', default=[], metavar='BDF',
+                   help='attach a host PCI device via VFIO (repeatable, x86_64 only)')
     p.add_argument('--machine',
                    help='override -machine')
     p.add_argument('--cpu',
@@ -420,6 +437,27 @@ def normalize_usb_host(specs):
         die(EXIT_USAGE, "--usb-host %s: expected VID:PID, BUS.PORT, or key=value properties" % raw)
     return out
 
+
+def normalize_pci_host(specs):
+    if isinstance(specs, str):
+        specs = [specs]
+    specs = list(specs or [])
+    out = []
+    seen = set()
+    for raw in specs:
+        if not isinstance(raw, str):
+            die(EXIT_USAGE, "--pci-host expects a BDF string")
+        raw = raw.strip().lower()
+        match = PCI_BDF_RE.fullmatch(raw)
+        if not match:
+            die(EXIT_USAGE, "--pci-host %s: expected [domain:]bus:slot.function" % raw)
+        domain, bus, slot, function = match.groups()
+        bdf = '%04x:%s:%s.%s' % (int(domain or '0', 16), bus, slot, function)
+        if bdf in seen:
+            die(EXIT_USAGE, "--pci-host %s: duplicate device" % bdf)
+        seen.add(bdf)
+        out.append(bdf)
+    return out
 
 
 def normalize_usb_mock(specs):
@@ -753,6 +791,62 @@ def usb_host_warnings(entries, sysfs='/sys'):
     return warnings
 
 
+def _pci_driver(path):
+    link = os.path.join(path, 'driver')
+    if not os.path.exists(link):
+        return None
+    return os.path.basename(os.path.realpath(link))
+
+
+def pci_host_problems(bdf, sysfs='/sys', dev_vfio='/dev/vfio'):
+    path = os.path.join(sysfs, 'bus', 'pci', 'devices', bdf)
+    if not os.path.exists(path):
+        return ["--pci-host %s: host PCI device not found" % bdf]
+    problems = []
+    group_link = os.path.join(path, 'iommu_group')
+    if not os.path.exists(group_link):
+        return ["--pci-host %s: not in an IOMMU group; enable host IOMMU and reboot"
+                % bdf]
+    group = os.path.basename(os.path.realpath(group_link))
+    driver = _pci_driver(path)
+    if driver != 'vfio-pci':
+        problems.append(
+            "--pci-host %s: bound to %s, not vfio-pci"
+            % (bdf, driver or 'no driver'))
+    for name in ('vfio', group):
+        node = os.path.join(dev_vfio, name)
+        if not os.path.exists(node):
+            problems.append(
+                "--pci-host %s: missing %s (load vfio-pci or fix /dev/vfio permissions)"
+                % (bdf, node))
+        elif not os.access(node, os.R_OK | os.W_OK):
+            problems.append(
+                "--pci-host %s: %s is not readable/writable"
+                % (bdf, node))
+    group_devices = os.path.join(sysfs, 'kernel', 'iommu_groups', group, 'devices')
+    if os.path.isdir(group_devices):
+        for member in sorted(os.listdir(group_devices)):
+            member_path = os.path.join(sysfs, 'bus', 'pci', 'devices', member)
+            member_driver = _pci_driver(member_path)
+            if member_driver and member_driver != 'vfio-pci':
+                problems.append(
+                    "--pci-host %s: IOMMU group %s member %s is bound to %s; "
+                    "bind all group members to vfio-pci or leave them unbound"
+                    % (bdf, group, member, member_driver))
+    return problems
+
+
+def pci_host_warnings(bdf, sysfs='/sys'):
+    path = os.path.join(sysfs, 'bus', 'pci', 'devices', bdf, 'class')
+    try:
+        with open(path) as f:
+            device_class = int(f.read().strip(), 0)
+    except (OSError, ValueError):
+        return []
+    if device_class >> 16 != 0x02:
+        return ["--pci-host %s: not a network controller; continuing anyway" % bdf]
+    return []
+
 
 def preflight_passthrough(cfg):
     usb_host = cfg.get('usb_host') or []
@@ -761,6 +855,20 @@ def preflight_passthrough(cfg):
             info("[warn] /dev/bus/usb is not available; QEMU may not access USB devices")
         for warning in usb_host_warnings(usb_host):
             info("[warn] " + warning)
+    pci_host = cfg.get('pci_host') or []
+    if not pci_host:
+        return
+    problems = []
+    warnings = []
+    for bdf in pci_host:
+        problems += pci_host_problems(bdf)
+        warnings += pci_host_warnings(bdf)
+    for warning in warnings:
+        info("[warn] " + warning)
+    if problems:
+        die(EXIT_USAGE, "PCI passthrough preflight failed:\n  " + "\n  ".join(problems))
+
+
 def make_cfg(args):
     arch = args.arch
     if arch not in ARCHS:
@@ -779,9 +887,25 @@ def make_cfg(args):
     if cpus % p_ != 0:
         die(EXIT_USAGE, "--smp %s: P=%d must divide M*N=%d" % (args.smp, p_, cpus))
 
+    nic_names = list(getattr(args, 'nic', None) or [])
+    if isinstance(nic_names, str):
+        nic_names = [nic_names]
+    for name in nic_names:
+        if name not in NICS:
+            die(EXIT_USAGE, "unknown NIC '%s' (known: %s)" % (name, ', '.join(sorted(NICS))))
     usb_host = normalize_usb_host(getattr(args, 'usb_host', None))
     usb_mock = normalize_usb_mock(getattr(args, 'usb_mock', None))
+    pci_host = normalize_pci_host(getattr(args, 'pci_host', None))
+    if pci_host and arch != 'x86_64':
+        die(EXIT_USAGE, "--pci-host is currently supported on x86_64 only")
     machine = args.machine or spec['machine']
+    if not args.machine:
+        for name in nic_names:
+            if NICS[name]['machine'] == 'q35':
+                machine = 'q35'
+                break
+        if pci_host:
+            machine = 'q35'
 
     usb_msd = normalize_usb_msd(getattr(args, 'usb_msd', None))
     if len(usb_msd) + len(usb_mock) > MAX_USB_MSD:
@@ -801,10 +925,12 @@ def make_cfg(args):
         'image': os.path.abspath(boot_image),
         'accel': getattr(args, 'accel', None) or DEFAULT_ACCEL,
         'no_reboot': bool(getattr(args, 'no_reboot', False)),
+        'nics': nic_names,
         'usb_msd': usb_msd,
         'usb_host': usb_host,
         'usb_mock': usb_mock,
         'usb_mock_hosts': None,
+        'pci_host': pci_host,
         'workdir': None,
         'display': args.display,
         'key_delay': (1.5, 0.5),
@@ -836,7 +962,8 @@ def build_config(**kwargs):
     """
     allowed = {
         'arch', 'bootmode', 'machine', 'cpu', 'smp', 'ram', 'cmdline',
-        'display', 'key_delay', 'mode', 'usb_msd', 'usb_host', 'usb_mock',
+        'display', 'key_delay', 'mode', 'nic', 'usb_msd', 'usb_host',
+        'usb_mock', 'pci_host',
         'accel', 'image', 'no_reboot', 'qemu',
     }
     unknown = set(kwargs) - allowed
@@ -853,9 +980,11 @@ def build_config(**kwargs):
         display=kwargs.get('display'),
         key_delay=kwargs.get('key_delay'),
         mode=kwargs.get('mode', 'smoke'),
+        nic=kwargs.get('nic', []),
         usb_msd=kwargs.get('usb_msd', []),
         usb_host=kwargs.get('usb_host', []),
         usb_mock=kwargs.get('usb_mock', []),
+        pci_host=kwargs.get('pci_host', []),
         accel=kwargs.get('accel'),
         image=kwargs.get('image'),
         no_reboot=kwargs.get('no_reboot', False),
@@ -1047,6 +1176,13 @@ def usb_host_argv(cfg):
         argv += ['-device', 'usb-host,' + entry['qemu']]
     return argv
 
+
+def pci_host_argv(cfg):
+    """Attach host PCI devices via VFIO."""
+    argv = []
+    for bdf in cfg.get('pci_host') or []:
+        argv += ['-device', 'vfio-pci,host=' + bdf]
+    return argv
 
 
 # --------------------------
@@ -1336,7 +1472,13 @@ def build_qemu_argv(cfg, workdir, gdb_port=None, paused=False, dry=False):
     out += usb_msd_argv(cfg)
     out += usb_mock_argv(cfg)
     out += usb_host_argv(cfg)
+    out += pci_host_argv(cfg)
     out += argv
+    for index, name in enumerate(cfg.get('nics') or []):
+        nic = NICS[name]
+        out += ['-netdev', 'user,id=n%d' % index,
+                '-device', '%s,netdev=n%d,mac=52:54:00:12:34:%02x'
+                           % (nic['device'], index, 0x56 + index)]
     if cfg['mode'] == 'run':
         out += ['-display', cfg.get('display') or 'gtk', '-monitor', 'none']
     else:
@@ -1360,7 +1502,7 @@ def build_qemu_argv(cfg, workdir, gdb_port=None, paused=False, dry=False):
         out += ['-gdb', 'tcp::%d' % gdb_port]
     if paused:
         out += ['-S']
-    if cfg['mode'] == 'debug':
+    if cfg['mode'] == 'debug' and not cfg.get('nics'):
         out += ['-net', 'none']
     raw = cfg.get('_raw', '')
     if raw:
@@ -1681,6 +1823,7 @@ def build_debug_argv(cfg, workdir, gdb_port, dry=False):
     argv += usb_controller_argv(cfg)
     argv += usb_msd_argv(cfg)
     argv += usb_host_argv(cfg)
+    argv += pci_host_argv(cfg)
     argv += media
     argv += fw
     argv += ['-net', 'none', '-display', 'none', '-monitor', 'none']

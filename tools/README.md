@@ -130,9 +130,11 @@ headless session:
 | `--accel VALUE` | QEMU `-accel` value (default `tcg,split-wx=on`) |
 | `--image PATH` | `--bootmode kernel` image (default `build/<arch>/mt86plus`) |
 | `--no-reboot` | add `-no-reboot` |
+| `--nic NAME` | add a user-mode NIC, repeatable: `e1000`, `e1000e`, `igb`, `rtl8139`; `e1000`/`e1000e`/`igb` select `q35` automatically |
 | `--usb-msd PATH` | attach a raw disk image or block device as a writable USB mass storage device, repeatable up to 4; uses the default `qemu-xhci` controller |
 | `--usb-host SPEC` | attach a physical USB device, repeatable: `VID:PID`, `BUS.PORT`, or QEMU `key=value` properties; uses the default `qemu-xhci` controller |
 | `--usb-mock NAME` | start an emulated raw-gadget USB serial device and attach it to the guest, repeatable up to 4: `ch340`, `cp2102`, `pl2303`, `ftdi232`, `ch9102x`; see [Emulated USB serial devices](#emulated-usb-serial-devices) |
+| `--pci-host BDF` | attach a host PCI device via VFIO, repeatable; x86_64 only; selects `q35` by default |
 | `--time`, `-t SEC` | runtime cap in seconds (smoke: default 180; run: optional cap, unbounded otherwise) |
 | `--display BACKEND` | QEMU display backend (default: `gtk` in run mode, `none` otherwise) |
 | `--dump-interval` | seconds between screendumps |
@@ -150,21 +152,28 @@ headless session:
 ## Extra devices for feature-branch development
 
 Development can require extra virtual and/or real hardware: for instance USB
-host controllers/devices, and a way to watch the result on the host.
-USB MSD images/block devices, physical USB devices and emulated USB serial
-devices have first-class `--usb-msd`, `--usb-host` and `--usb-mock` options;
-everything else is passed straight to
-QEMU through `--raw-qemu "…"`: the tokens are placed at the very end of the
-generated command line, in every mode — in debug mode after `-gdb`/`-S`.
-Debug mode runs with an extra `-net none`.
-NOTE: the physical USB passthrough and USB-serial cases require extra
-privileges and/or hardware.
+host controllers/devices, NICs, and a way to watch the result on the host.
+USB MSD images/block devices, physical USB devices, emulated USB serial
+devices and host PCI devices have first-class `--usb-msd`, `--usb-host`,
+`--usb-mock` and `--pci-host` options;
+everything else is passed straight to QEMU through `--raw-qemu "…"`: the
+tokens are placed at the very end of the generated command line, in every
+mode — in debug mode after `-gdb`/`-S`. Debug mode runs with an extra
+`-net none`, which coexists fine with `-netdev`/`-device` pairs appended
+afterwards (QEMU only warns that the netdev has no peer until a device is
+attached to it).
+NOTE: the tap/bridge, physical passthrough and USB-serial cases require extra
+privileges and/or hardware. PCI passthrough is currently x86_64-only.
 
 Guest-side device coverage for those branches (what can be emulated vs. what
 needs physical hardware):
 
 | branch     | guest driver    | QEMU device                                          | usable in QEMU? |
 |------------|-----------------|------------------------------------------------------|-----------------|
+| networking | Intel 82540/82545EM | `e1000` (defaults to 82540EM), `e1000-82545em`   | yes |
+| networking | Intel 82574/82576   | `e1000e` (82574), `igb` (82576)                  | yes |
+| networking | Realtek 8139 (legacy mode) | `rtl8139`                                 | yes |
+| networking | Realtek 8168/8169 (modern) | passthrough (`--pci-host`)               | physical device |
 | usbserial  | CH341 `1a86:7523`   | mock (`--usb-mock ch340`) or passthrough (`--usb-host`) | yes |
 | usbserial  | CP210x `10c4:ea60`  | mock (`--usb-mock cp2102`) or passthrough (`--usb-host`) | yes |
 | usbserial  | PL2303 `067b:2303`  | mock (`--usb-mock pl2303`) or passthrough (`--usb-host`) | yes |
@@ -188,13 +197,44 @@ USB notes up front:
   and `guest-resets-all`; use `--raw-qemu` for anything else.
 * A missing `--usb-host` device only produces a warning; QEMU leaves the
   device empty, which keeps CI runs usable without hardware.
-* Give `drive` ids that do not collide with the harness' own
+* Give `netdev`/`drive` ids that do not collide with the harness' own
   `id=` names (`nv0` for the loongarch64 NVMe ESP, `usb0` for ISO boot on
   non-x86 ports, `usbmsd0`..`usbmsd3` for `--usb-msd`).
 * QEMU's *emulated* `-device usb-serial` will not work with the `usbserial`
   branch — its guest drivers target real adapters (CH341/CP210x/PL2303).
   Use `--usb-mock` for a self-contained emulated adapter or `--usb-host`
   for real hardware.
+
+### NIC reached from the local network
+
+User-mode networking (slirp): the guest behaves like a NAT client behind the
+host — it gets `10.0.2.15/24` plus gateway/DNS via DHCP, and outgoing
+connections go out through the host:
+
+    python3 tools/mtqemu.py -a x86_64 --nic e1000
+    python3 tools/mtqemu.py -a x86_64 --nic e1000e --nic e1000e   # two ports, q35
+
+For DHCP traffic toward the *local network* rather than slirp's own DHCP,
+or for a real LAN segment, use a tap attached to a bridge (needs root
+privileges or `CAP_NET_ADMIN`, and the `qemu-bridge-helper` binary):
+
+    ip link add br0 type bridge      # host-side privileged setup, then:
+    python3 tools/mtqemu.py -a x86_64 --raw-qemu "-device e1000,netdev=n0 -netdev tap,id=n0,ifname=tap0,br=br0,helper=/usr/lib/qemu/qemu-bridge-helper"
+
+### Packet capture on a virtual network
+
+QEMU can dump every frame crossing a netdev into a host-side pcap with
+`-object filter-dump` — no root, no bridge needed; open it later with
+`wireshark`/`tcpdump`:
+
+    python3 tools/mtqemu.py -a x86_64 --raw-qemu "-netdev user,id=n0,hostfwd=tcp::16645-:4272 -device e1000,netdev=n0 -object filter-dump,id=c0,netdev=n0,file=/tmp/opencode/capture.pcap"
+    nc -q1 127.0.0.1 16645                 # from the host: triggers slirp ARP frames
+    wireshark /tmp/opencode/capture.pcap
+
+An inbound `hostfwd` connection is an easy way to *generate* frames even
+when the guest itself never transmits (slirp then ARPs for the guest IP).
+Between two VMs or against a host-side peer process, use `-netdev
+socket,...`.
 
 ### USB MSD from an image or block device (exFAT tests)
 
@@ -305,14 +345,68 @@ they are useful for passthrough/protocol experiments rather than memtest
 output. `--dump-qemu-cmd` prints deterministic `vendorid`/`productid`
 selectors because the mocks are not running in that mode.
 
+### PCI passthrough (VFIO, x86_64 only)
+
+`--pci-host` attaches a host PCI device through VFIO. This is primarily for
+testing PCIe NIC drivers that QEMU does not emulate (modern Realtek, ...).
+It requires host IOMMU support and a device bound to `vfio-pci`;
+mtqemu validates those conditions but never binds or unbinds devices for
+you.
+
+    lspci -Dnn
+    python3 tools/mtqemu.py -a x86_64 --pci-host 0000:07:00.0
+
+Host prerequisites:
+
+* Enable the IOMMU (`intel_iommu=on iommu=pt` or `amd_iommu=on iommu=pt`)
+  and reboot. Verify with `ls /sys/kernel/iommu_groups`.
+* Load `vfio-pci`, unbind the host driver, and bind the device. For example:
+
+      echo 0000:07:00.0 | sudo tee /sys/bus/pci/devices/0000:07:00.0/driver/unbind
+      echo vfio-pci | sudo tee /sys/bus/pci/devices/0000:07:00.0/driver_override
+      echo 0000:07:00.0 | sudo tee /sys/bus/pci/drivers/vfio-pci/bind
+
+* Every device in the same IOMMU group must be bound to `vfio-pci` or left
+  unbound. Check the group before assigning it.
+* The user running QEMU needs access to `/dev/vfio/vfio` and
+  `/dev/vfio/<group>` (a `udev` rule plus a group is preferred over root).
+  Example rule:
+
+      SUBSYSTEM=="vfio", GROUP="kvm", MODE="0660"
+
+mtqemu defaults to `q35` for PCI passthrough. It does not add
+`-device intel-iommu`; that is a guest vIOMMU and is unrelated to host VFIO.
+The option is currently restricted to `-a x86_64`.
+
+The host BDF and the guest BDF are different. Boot once with
+`netconsole=list` to display the guest-visible BDFs, then use the selected
+guest BDF in the real target:
+
+    netconsole=list
+    # screen shows e.g. pci:0000:00:04.0 ...
+    netconsole=log,6665@192.0.2.2/pci:0000:00:04.0,6666@192.0.2.1
+
+VFIO traffic bypasses QEMU, so `-netdev socket` and `-object filter-dump`
+cannot observe it. For automation, connect the passed-through NIC port to a
+physical peer (a second port on the same NIC, a host NIC, an isolated switch,
+or another machine) and capture/respond on that peer. QEMU's network
+backends cannot bridge VFIO traffic to a socket. This is a manual hardware
+setup; no helper script is provided.
+
+VFIO under the default TCG accelerator is hardware-dependent. If it fails on
+your machine, try `--accel kvm` and report the difference.
+
 ### Full example: all pieces at once, also in debug mode
 
     python3 tools/mtqemu.py -a i586 --bootmode floppy \
-      --usb-msd /tmp/opencode/usb-msd.img --usb-host 1a86:7523
+      --usb-msd /tmp/opencode/usb-msd.img --usb-host 1a86:7523 --raw-qemu \
+      "-netdev user,id=n0 -device e1000,netdev=n0 -object filter-dump,id=c0,netdev=n0,file=/tmp/opencode/capture.pcap"
 
-The same options can be used with a `debug` invocation:
+The same `--raw-qemu` string can be appended to a `debug` invocation — the
+tokens are placed after `-gdb`/`-S`, giving an interactive session with the
+extra devices already attached:
 
-    python3 tools/mtqemu.py debug -a x86_64 --usb-host 1a86:7523
+    python3 tools/mtqemu.py debug -a x86_64 --raw-qemu "-netdev user,id=n0 -device e1000,netdev=n0"
 
 ## Exit codes
 
@@ -327,6 +421,8 @@ The same options can be used with a `debug` invocation:
 
 ## Known port limitations
 
+* **PCI passthrough**: `--pci-host` is x86_64-only and requires host IOMMU
+  plus `vfio-pci`; it is not exercised by CI.
 * **USB passthrough and mocks**: `--usb-host`/`--usb-mock` are available on
   all ports with the default xHCI, but only x86_64 is formally validated.
   Mocks additionally need `raw_gadget`/`dummy_hcd` and are not exercised by
