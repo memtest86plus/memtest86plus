@@ -132,6 +132,7 @@ headless session:
 | `--no-reboot` | add `-no-reboot` |
 | `--usb-msd PATH` | attach a raw disk image or block device as a writable USB mass storage device, repeatable up to 4; uses the default `qemu-xhci` controller |
 | `--usb-host SPEC` | attach a physical USB device, repeatable: `VID:PID`, `BUS.PORT`, or QEMU `key=value` properties; uses the default `qemu-xhci` controller |
+| `--usb-mock NAME` | start an emulated raw-gadget USB serial device and attach it to the guest, repeatable up to 4: `ch340`, `cp2102`, `pl2303`, `ftdi232`, `ch9102x`; see [Emulated USB serial devices](#emulated-usb-serial-devices) |
 | `--time`, `-t SEC` | runtime cap in seconds (smoke: default 180; run: optional cap, unbounded otherwise) |
 | `--display BACKEND` | QEMU display backend (default: `gtk` in run mode, `none` otherwise) |
 | `--dump-interval` | seconds between screendumps |
@@ -150,8 +151,9 @@ headless session:
 
 Development can require extra virtual and/or real hardware: for instance USB
 host controllers/devices, and a way to watch the result on the host.
-USB MSD images/block devices and physical USB devices have first-class
-`--usb-msd` and `--usb-host` options; everything else is passed straight to
+USB MSD images/block devices, physical USB devices and emulated USB serial
+devices have first-class `--usb-msd`, `--usb-host` and `--usb-mock` options;
+everything else is passed straight to
 QEMU through `--raw-qemu "…"`: the tokens are placed at the very end of the
 generated command line, in every mode — in debug mode after `-gdb`/`-S`.
 Debug mode runs with an extra `-net none`.
@@ -163,17 +165,20 @@ needs physical hardware):
 
 | branch     | guest driver    | QEMU device                                          | usable in QEMU? |
 |------------|-----------------|------------------------------------------------------|-----------------|
-| usbserial  | CH341 `1a86:7523`   | passthrough (`--usb-host`)                       | physical device |
-| usbserial  | CP210x `10c4:ea60`  | passthrough (`--usb-host`)                       | physical device |
-| usbserial  | PL2303 `067b:2303`  | passthrough (`--usb-host`)                       | physical device |
+| usbserial  | CH341 `1a86:7523`   | mock (`--usb-mock ch340`) or passthrough (`--usb-host`) | yes |
+| usbserial  | CP210x `10c4:ea60`  | mock (`--usb-mock cp2102`) or passthrough (`--usb-host`) | yes |
+| usbserial  | PL2303 `067b:2303`  | mock (`--usb-mock pl2303`) or passthrough (`--usb-host`) | yes |
+| usbserial  | FTDI FT232 `0403:6001` | mock (`--usb-mock ftdi232`) or passthrough (`--usb-host`) | passthrough needs a guest driver |
+| usbserial  | WCH CH9102X `1a86:55d4` | mock (`--usb-mock ch9102x`) or passthrough (`--usb-host`) | passthrough needs a guest driver |
 
 USB notes up front:
 
 * All ports ship a `qemu-xhci` controller by default. Do not add another
   `-device qemu-xhci` in `--raw-qemu` unless you deliberately want a second
-  controller; `--usb-msd` and `--usb-host` reuse the default one.
-* `--usb-msd` and `--usb-host` share the default controller's four USB2
-  ports. aarch64/loongarch64 also put `usb-kbd` on that controller, leaving
+  controller; `--usb-msd`, `--usb-mock` and `--usb-host` reuse the default one.
+* `--usb-msd`, `--usb-mock` and `--usb-host` share the default controller's
+  four USB2 ports (mass storage plus mocks are capped at four combined).
+  aarch64/loongarch64 also put `usb-kbd` on that controller, leaving
   fewer ports; add a second controller and attach devices explicitly
   through `--raw-qemu` if needed.
 * `--usb-host` accepts `VID:PID` (e.g. `1a86:7523`), `BUS.PORT`
@@ -187,8 +192,9 @@ USB notes up front:
   `id=` names (`nv0` for the loongarch64 NVMe ESP, `usb0` for ISO boot on
   non-x86 ports, `usbmsd0`..`usbmsd3` for `--usb-msd`).
 * QEMU's *emulated* `-device usb-serial` will not work with the `usbserial`
-  branch — its guest drivers target real adapters (CH341/CP210x/PL2303), so
-  use `--usb-host` passthrough instead.
+  branch — its guest drivers target real adapters (CH341/CP210x/PL2303).
+  Use `--usb-mock` for a self-contained emulated adapter or `--usb-host`
+  for real hardware.
 
 ### USB MSD from an image or block device (exFAT tests)
 
@@ -271,6 +277,34 @@ USB serial adapter on the host (921600 8N1; CH341 is configured for
 923077), then read the host adapter with e.g. `socat`/`stty` + `cat`. This
 is a manual hardware setup; no helper script is provided.
 
+### Emulated USB serial devices
+
+`--usb-mock` starts one `build/usb/mock_serial` process per device; the
+guest sees a real USB serial adapter and uses its normal CH341/CP210x/PL2303
+driver. No physical adapter is needed. The mock binds `dummy_hcd` through
+`/dev/raw-gadget`, so the host needs the `raw_gadget` and `dummy_hcd`
+modules and permission to open `/dev/raw-gadget` and `/dev/bus/usb`:
+
+    sudo modprobe raw_gadget
+    sudo modprobe dummy_hcd num=4
+    python3 tools/mtqemu.py -a x86_64 --usb-mock ch340
+    python3 tools/mtqemu.py -a x86_64 --usb-mock ch340 --usb-mock cp2102
+
+Each mock writes `<output>/usb-mock/<index>-<name>/serial.log`,
+`mtlog.log`, `usb.log` and `mock.log`. A PTY is exposed as `console` (the
+harness prints the exact `screen <path>` command, or use `tmux new-session
+-s usb-mock 'screen <path>'`). The console shows the guest's USB serial
+output live; the log files remain available after the run. MTLOG lines are
+extracted into `mtlog.log` exactly like `tools/mttrace.py serial --mode log`.
+
+Mock backends and IDs: `ch340` (CH340/CH341, `1a86:7523`), `cp2102`
+(`10c4:ea60`), `pl2303` (`067b:2303`), `ftdi232` (`0403:6001`) and
+`ch9102x` (CH9102X, `1a86:55d4`); aliases `ch341`, `cp210x`, `ft232` and
+`ch9102` are accepted. FTDI and CH9102X currently have no guest driver, so
+they are useful for passthrough/protocol experiments rather than memtest
+output. `--dump-qemu-cmd` prints deterministic `vendorid`/`productid`
+selectors because the mocks are not running in that mode.
+
 ### Full example: all pieces at once, also in debug mode
 
     python3 tools/mtqemu.py -a i586 --bootmode floppy \
@@ -293,8 +327,10 @@ The same options can be used with a `debug` invocation:
 
 ## Known port limitations
 
-* **USB passthrough**: `--usb-host` is available on all ports with the
-  default xHCI, but only x86_64 is formally validated.
+* **USB passthrough and mocks**: `--usb-host`/`--usb-mock` are available on
+  all ports with the default xHCI, but only x86_64 is formally validated.
+  Mocks additionally need `raw_gadget`/`dummy_hcd` and are not exercised by
+  CI.
 * **loongarch64**: boots to the memtest UI, then the framebuffer freezes
   (CPU stays alive; `system/io.h` LA `__outb/__inb` uses the Loongson
   IO_PROT region which QEMU's `la464` virt machine does not emulate).

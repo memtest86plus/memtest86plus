@@ -74,5 +74,65 @@ class UsbHostTests(unittest.TestCase):
         self.assertEqual(mtqemu.usb_controller_argv(cfg), [])
 
 
+class UsbMockTests(unittest.TestCase):
+    def test_normalize(self):
+        self.assertEqual(
+            mtqemu.normalize_usb_mock(['CH340', 'cp210x', 'ft232', 'ch9102']),
+            ['ch340', 'cp2102', 'ftdi232', 'ch9102x'])
+        self.assertEqual(
+            mtqemu.normalize_usb_mock(['ch340', 'ch340']),
+            ['ch340', 'ch340'])
+        for spec in (['nope'], [''], ['ch340'] * 5):
+            with self.subTest(spec=spec):
+                with self.assertRaises(mtqemu.Fail):
+                    mtqemu.normalize_usb_mock(spec)
+
+    def test_argv(self):
+        cfg = {'spec': {'devices': []}, 'usb_mock': ['ch340', 'cp2102']}
+        self.assertEqual(mtqemu.usb_controller_argv(cfg), ['-device', 'qemu-xhci'])
+        self.assertEqual(
+            mtqemu.usb_mock_argv(cfg),
+            ['-device', 'usb-host,vendorid=0x1a86,productid=0x7523',
+             '-device', 'usb-host,vendorid=0x10c4,productid=0xea60'])
+        cfg['usb_mock_hosts'] = ['hostbus=1,hostport=1']
+        self.assertEqual(
+            mtqemu.usb_mock_argv(cfg),
+            ['-device', 'usb-host,hostbus=1,hostport=1'])
+        cfg['spec']['devices'] = ['qemu-xhci']
+        self.assertEqual(mtqemu.usb_controller_argv(cfg), [])
+
+    def test_build_config(self):
+        cfg = mtqemu.build_config(arch='x86_64', usb_mock=['ch341'])
+        self.assertEqual(cfg['usb_mock'], ['ch340'])
+        self.assertIsNone(cfg['usb_mock_hosts'])
+
+    def test_udcs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            udc = root / 'class' / 'udc'
+            (udc / 'dummy_udc.0').mkdir(parents=True)
+            (udc / 'dummy_udc.0' / 'state').write_text('not attached\n')
+            (udc / 'dummy_udc.1').mkdir()
+            (udc / 'dummy_udc.1' / 'state').write_text('configured\n')
+            (udc / 'other_udc.0').mkdir()
+            self.assertEqual(mtqemu.usb_mock_udcs(str(root)), ['dummy_udc.0'])
+            self.assertEqual(mtqemu.usb_mock_udcs(str(root / 'missing')), [])
+
+    def test_find_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            add_usb(root, '1-1', 0x1a86, 0x7523)
+            dev = root / 'bus' / 'usb' / 'devices' / '1-1'
+            (dev / 'busnum').write_text('1\n')
+            (dev / 'devpath').write_text('1\n')
+            self.assertEqual(
+                mtqemu.find_usb_mock_device(0x1a86, 0x7523, set(), str(root)),
+                ('1-1', 1, '1'))
+            self.assertIsNone(
+                mtqemu.find_usb_mock_device(0x1a86, 0x7523, {'1-1'}, str(root)))
+            self.assertIsNone(
+                mtqemu.find_usb_mock_device(0x10c4, 0xea60, set(), str(root)))
+
+
 if __name__ == '__main__':
     unittest.main()

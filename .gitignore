@@ -38,3 +38,7 @@ OVMF*
 
 # python bytecode of tools/mtqemu.py
 __pycache__/
+
+# raw-gadget USB serial mocks
+/build/usb/
+/usb/build/

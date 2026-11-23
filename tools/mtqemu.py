@@ -20,6 +20,7 @@ Examples:
   python3 tools/mtqemu.py -a x86_64 --smp 4,2,4 --ram 2048
   python3 tools/mtqemu.py -a x86_64 --usb-msd /tmp/opencode/usb-msd.img
   python3 tools/mtqemu.py -a x86_64 --usb-host 1a86:7523
+  python3 tools/mtqemu.py -a x86_64 --usb-mock ch340
   python3 tools/mtqemu.py debug                gdb session (UEFI, port 1234)
   python3 tools/mtqemu.py debug -a x86_64 --bootmode floppy --gdb-cmd gdb
   python3 tools/mtqemu.py run                  interactive session (GUI window)
@@ -31,6 +32,7 @@ Exit codes: 0 pass/xfail, 1 usage/precondition, 2 boot failure,
 
 import argparse
 import json
+from pathlib import Path
 import os
 import re
 import shlex
@@ -59,6 +61,22 @@ QMP_WAIT_S = 20            # how long to wait for the QMP socket
 RELOCADDR = 0x400000       # x86 reloc load address (LOW_LOAD_LIMIT in app/main.c)
 BASE_OF_CODE = 0x1000
 MAX_USB_MSD = 4             # one qemu-xhci controller with four USB2 ports
+MAX_USB_MOCK = 4
+
+USB_MOCK_BACKENDS = {
+    'ch340':   {'vendor': 0x1a86, 'product': 0x7523, 'aliases': ('ch341',)},
+    'cp2102':  {'vendor': 0x10c4, 'product': 0xea60, 'aliases': ('cp210x',)},
+    'pl2303':  {'vendor': 0x067b, 'product': 0x2303, 'aliases': ()},
+    'ftdi232': {'vendor': 0x0403, 'product': 0x6001, 'aliases': ('ft232',)},
+    'ch9102x': {'vendor': 0x1a86, 'product': 0x55d4, 'aliases': ('ch9102',)},
+}
+USB_MOCK_ALIASES = {
+    alias: name
+    for name, info in USB_MOCK_BACKENDS.items()
+    for alias in info.get('aliases', ())
+}
+USB_MOCK_ENUM_TIMEOUT = 10.0
+USB_MOCK_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 USB_HOST_KEYS = {
     'vendorid', 'productid', 'hostbus', 'hostport', 'hostaddr',
@@ -242,6 +260,9 @@ def parse_args(argv):
                    help='attach a raw disk image or block device as a writable USB mass storage device (repeatable, max %d)' % MAX_USB_MSD)
     p.add_argument('--usb-host', action='append', default=[], metavar='SPEC',
                    help='attach a physical USB device via usb-host (repeatable): VID:PID, BUS.PORT, or QEMU key=value properties')
+    p.add_argument('--usb-mock', action='append', default=[], metavar='NAME',
+                   help='start a raw-gadget USB serial mock and attach it to the guest (repeatable, max %d): %s'
+                        % (MAX_USB_MOCK, ', '.join(sorted(USB_MOCK_BACKENDS))))
     p.add_argument('--machine',
                    help='override -machine')
     p.add_argument('--cpu',
@@ -401,6 +422,291 @@ def normalize_usb_host(specs):
 
 
 
+def normalize_usb_mock(specs):
+    if isinstance(specs, str):
+        specs = [specs]
+    specs = list(specs or [])
+    if len(specs) > MAX_USB_MOCK:
+        die(EXIT_USAGE, "at most %d --usb-mock devices are supported" % MAX_USB_MOCK)
+    out = []
+    for raw in specs:
+        if not isinstance(raw, str):
+            die(EXIT_USAGE, "--usb-mock expects a backend name")
+        name = raw.strip().lower()
+        if not name:
+            die(EXIT_USAGE, "--usb-mock expects a backend name")
+        name = USB_MOCK_ALIASES.get(name, name)
+        if name not in USB_MOCK_BACKENDS:
+            known = ', '.join(sorted(USB_MOCK_BACKENDS))
+            die(EXIT_USAGE, "--usb-mock %s: unknown backend (known: %s)" % (raw, known))
+        out.append(name)
+    return out
+
+
+def _usb_mock_default_qemu(name):
+    info = USB_MOCK_BACKENDS[name]
+    return 'vendorid=0x%04x,productid=0x%04x' % (info['vendor'], info['product'])
+
+
+def usb_mock_argv(cfg):
+    """Attach running mock devices through the default xHCI controller.
+
+    Before the manager starts, fall back to deterministic VID:PID selectors so
+    --dump-qemu-cmd and dry-run command lines remain useful.
+    """
+    names = cfg.get('usb_mock') or []
+    hosts = cfg.get('usb_mock_hosts')
+    if hosts is None:
+        hosts = [_usb_mock_default_qemu(name) for name in names]
+    argv = []
+    for host in hosts:
+        argv += ['-device', 'usb-host,' + host]
+    return argv
+
+
+def _read_sysfs(path):
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return None
+
+
+def usb_mock_udcs(sysfs='/sys'):
+    """Return idle dummy UDCs, in stable order."""
+    root = Path(sysfs) / 'class' / 'udc'
+    try:
+        names = sorted(p.name for p in root.iterdir())
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        if not name.startswith('dummy_udc'):
+            continue
+        state = _read_sysfs(root / name / 'state')
+        if state and state != 'not attached':
+            continue
+        out.append(name)
+    return out
+
+
+def usb_mock_device_selector(path):
+    """Return (hostbus, hostport) for a sysfs USB device, or None."""
+    bus = _read_sysfs(Path(path) / 'busnum')
+    port = _read_sysfs(Path(path) / 'devpath')
+    if not bus or not port:
+        return None
+    try:
+        return int(bus, 0), port
+    except ValueError:
+        return None
+
+
+def find_usb_mock_device(vendor, product, before=(), sysfs='/sys'):
+    """Find the newest matching USB device that was not present in *before*."""
+    devices = Path(sysfs) / 'bus' / 'usb' / 'devices'
+    try:
+        names = sorted(p.name for p in devices.iterdir())
+    except OSError:
+        return None
+    known = set(before)
+    for name in names:
+        if name in known:
+            continue
+        path = devices / name
+        found_vendor = _read_sysfs(path / 'idVendor')
+        found_product = _read_sysfs(path / 'idProduct')
+        try:
+            if int(found_vendor or '', 16) != vendor:
+                continue
+            if int(found_product or '', 16) != product:
+                continue
+        except ValueError:
+            continue
+        selector = usb_mock_device_selector(path)
+        if selector is None:
+            continue
+        return name, selector[0], selector[1]
+    return None
+
+
+def _mock_binary(cfg):
+    if cfg.get('usb_mock_binary'):
+        return cfg['usb_mock_binary']
+    return str(USB_MOCK_REPO_ROOT / 'build' / 'usb' / 'mock_serial')
+
+
+def _mock_binary_stale(binary):
+    try:
+        binary_mtime = os.path.getmtime(binary)
+    except OSError:
+        return True
+    sources = list((USB_MOCK_REPO_ROOT / 'usb').glob('*.cpp'))
+    sources += list((USB_MOCK_REPO_ROOT / 'usb').glob('*.hpp'))
+    return any(os.path.getmtime(p) > binary_mtime for p in sources)
+
+
+def ensure_mock_binary(cfg):
+    if not (cfg.get('usb_mock') or []):
+        return
+    if cfg.get('usb_mock_no_build'):
+        return
+    binary = _mock_binary(cfg)
+    if _mock_binary_stale(binary):
+        info('[usb-mock] building %s ...' % binary)
+        rc = run_tool(['make', '-C', 'usb'], cwd=str(USB_MOCK_REPO_ROOT))
+        if rc != 0:
+            die(EXIT_BUILDFAIL, 'failed to build USB mocks (rc=%d)' % rc)
+    if not os.path.isfile(binary):
+        die(EXIT_BUILDFAIL, 'mock binary %s was not produced' % binary)
+
+
+class UsbMockManager:
+    """Start one raw-gadget mock per --usb-mock and expose QEMU selectors."""
+
+    def __init__(self, cfg, *, workdir=None, sysfs='/sys',
+                 raw_gadget='/dev/raw-gadget', module_runner=None,
+                 enum_timeout=USB_MOCK_ENUM_TIMEOUT):
+        self.cfg = cfg
+        self.workdir = workdir
+        self.sysfs = sysfs
+        self.raw_gadget = raw_gadget
+        self.module_runner = module_runner
+        self.enum_timeout = enum_timeout
+        self.processes = []
+        self.udcs = usb_mock_udcs(sysfs)
+
+    def _modprobe(self, args):
+        if self.module_runner is not None:
+            return self.module_runner(args)
+        if shutil.which('modprobe') is None:
+            return 1
+        return run_tool(['modprobe'] + list(args), quiet=True)
+
+    def _wait_for(self, predicate, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.1)
+        return predicate()
+
+    def _ensure_udcs(self, need):
+        if not os.path.exists(self.raw_gadget):
+            self._modprobe(['raw_gadget'])
+            self._wait_for(lambda: os.path.exists(self.raw_gadget), 5.0)
+        if not os.path.exists(self.raw_gadget):
+            die(EXIT_USAGE,
+                '%s is missing; load raw_gadget ("sudo modprobe raw_gadget")' %
+                self.raw_gadget)
+        self.udcs = usb_mock_udcs(self.sysfs)
+        if len(self.udcs) < need:
+            self._modprobe(['dummy_hcd', 'num=%d' % need])
+            self._wait_for(lambda: len(usb_mock_udcs(self.sysfs)) >= need, 5.0)
+            self.udcs = usb_mock_udcs(self.sysfs)
+        if len(self.udcs) < need:
+            die(EXIT_USAGE,
+                'only %d idle dummy UDC(s) available for %d --usb-mock device(s); '
+                'load them with "sudo modprobe dummy_hcd num=%d" (unload first if '
+                'dummy_hcd is already loaded with a smaller num)' %
+                (len(self.udcs), need, need))
+
+    def _usb_devices(self):
+        return Path(self.sysfs) / 'bus' / 'usb' / 'devices'
+
+    def _snapshot(self):
+        try:
+            return set(p.name for p in self._usb_devices().iterdir())
+        except OSError:
+            return set()
+
+    def _tail(self, path, lines=20):
+        try:
+            text = Path(path).read_text(errors='replace').splitlines()
+        except OSError:
+            return ''
+        return '\n'.join(text[-lines:])
+
+    def _start_one(self, index, name, udc):
+        info = USB_MOCK_BACKENDS[name]
+        base = Path(self.workdir or self.cfg.get('workdir') or self.cfg['build'])
+        runtime = base / 'usb-mock' / ('%d-%s' % (index, name))
+        runtime.mkdir(parents=True, exist_ok=True)
+        log_path = runtime / 'mock.log'
+        argv = [_mock_binary(self.cfg), '--backend', name, '--udc', udc,
+                '--runtime-dir', str(runtime)]
+        before = self._snapshot()
+        with open(log_path, 'wb') as logf:
+            proc = subprocess.Popen(argv, stdout=logf, stderr=logf,
+                                    start_new_session=True)
+        self.processes.append(proc)
+
+        found = None
+        deadline = time.monotonic() + self.enum_timeout
+        while time.monotonic() < deadline:
+            rc = proc.poll()
+            if rc is not None:
+                self.stop()
+                die(EXIT_BOOTFAIL,
+                    '%s mock on %s exited with status %d:\n%s' %
+                    (name, udc, rc, self._tail(log_path)))
+            found = find_usb_mock_device(
+                info['vendor'], info['product'], before, self.sysfs)
+            if found:
+                break
+            time.sleep(0.1)
+
+        if not found:
+            self.stop()
+            die(EXIT_BOOTFAIL,
+                '%s mock on %s did not enumerate under %s within %.0fs:\n%s' %
+                (name, udc, self._usb_devices(), self.enum_timeout,
+                 self._tail(log_path)))
+
+        device, bus, port = found
+        info('[usb-mock] %s on %s -> %s (bus %d port %s)' %
+             (name, udc, device, bus, port))
+        info('[usb-mock] %s console: screen %s' %
+             (name, runtime / 'console'))
+        return 'hostbus=%d,hostport=%s' % (bus, port)
+
+    def start(self):
+        names = self.cfg.get('usb_mock') or []
+        if not names:
+            return
+        ensure_mock_binary(self.cfg)
+        self._ensure_udcs(len(names))
+        used = set()
+        hosts = []
+        try:
+            for index, name in enumerate(names):
+                udc = next(u for u in self.udcs if u not in used)
+                used.add(udc)
+                hosts.append(self._start_one(index, name, udc))
+        except BaseException:
+            self.stop()
+            raise
+        self.cfg['usb_mock_hosts'] = hosts
+
+    def stop(self):
+        for proc in reversed(self.processes):
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        self.processes = []
+
+    def __enter__(self):
+        self.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.stop()
+        return False
+
+
 def usb_host_warnings(entries, sysfs='/sys'):
     warnings = []
     devices = os.path.join(sysfs, 'bus', 'usb', 'devices')
@@ -474,9 +780,14 @@ def make_cfg(args):
         die(EXIT_USAGE, "--smp %s: P=%d must divide M*N=%d" % (args.smp, p_, cpus))
 
     usb_host = normalize_usb_host(getattr(args, 'usb_host', None))
+    usb_mock = normalize_usb_mock(getattr(args, 'usb_mock', None))
     machine = args.machine or spec['machine']
 
     usb_msd = normalize_usb_msd(getattr(args, 'usb_msd', None))
+    if len(usb_msd) + len(usb_mock) > MAX_USB_MSD:
+        die(EXIT_USAGE,
+            'at most %d USB mass-storage and USB mock devices can share the '
+            'default xHCI controller' % MAX_USB_MSD)
     boot_image = getattr(args, 'image', None) or os.path.join('build', arch, 'mt86plus')
     cfg = {
         'arch': arch,
@@ -492,6 +803,8 @@ def make_cfg(args):
         'no_reboot': bool(getattr(args, 'no_reboot', False)),
         'usb_msd': usb_msd,
         'usb_host': usb_host,
+        'usb_mock': usb_mock,
+        'usb_mock_hosts': None,
         'workdir': None,
         'display': args.display,
         'key_delay': (1.5, 0.5),
@@ -523,7 +836,7 @@ def build_config(**kwargs):
     """
     allowed = {
         'arch', 'bootmode', 'machine', 'cpu', 'smp', 'ram', 'cmdline',
-        'display', 'key_delay', 'mode', 'usb_msd', 'usb_host',
+        'display', 'key_delay', 'mode', 'usb_msd', 'usb_host', 'usb_mock',
         'accel', 'image', 'no_reboot', 'qemu',
     }
     unknown = set(kwargs) - allowed
@@ -542,6 +855,7 @@ def build_config(**kwargs):
         mode=kwargs.get('mode', 'smoke'),
         usb_msd=kwargs.get('usb_msd', []),
         usb_host=kwargs.get('usb_host', []),
+        usb_mock=kwargs.get('usb_mock', []),
         accel=kwargs.get('accel'),
         image=kwargs.get('image'),
         no_reboot=kwargs.get('no_reboot', False),
@@ -708,7 +1022,7 @@ def boot_attach_argv(cfg, workdir, dry=False):
 
 def usb_controller_argv(cfg):
     """Add the default xHCI controller if a USB attachment needs one."""
-    if not (cfg.get('usb_msd') or cfg.get('usb_host')):
+    if not (cfg.get('usb_msd') or cfg.get('usb_host') or cfg.get('usb_mock')):
         return []
     devices = cfg['spec']['devices']
     if any(d.split(',', 1)[0] in ('qemu-xhci', 'nec-usb-xhci') for d in devices):
@@ -799,13 +1113,20 @@ def launch(cfg, workdir, extra_argv=(), gdb_port=None, paused=False,
     extra_argv is appended after the common command line (netdevs, trace,
     filter-dump, -device intel-iommu, ...). The caller owns the process.
     """
-    argv = build_qemu_argv(cfg, workdir, gdb_port=gdb_port, paused=paused)
-    argv += list(extra_argv)
-    if stderr_path:
-        stderr = open(stderr_path, 'wb')
-    else:
-        stderr = subprocess.DEVNULL
-    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
+    manager = UsbMockManager(cfg, workdir=workdir)
+    manager.start()
+    try:
+        argv = build_qemu_argv(cfg, workdir, gdb_port=gdb_port, paused=paused)
+        argv += list(extra_argv)
+        if stderr_path:
+            stderr = open(stderr_path, 'wb')
+        else:
+            stderr = subprocess.DEVNULL
+        proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr)
+    except BaseException:
+        manager.stop()
+        raise
+    proc._usb_mock_manager = manager
     return proc, argv
 
 
@@ -824,6 +1145,9 @@ def stop(proc, qmp=None):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+    manager = getattr(proc, '_usb_mock_manager', None)
+    if manager is not None:
+        manager.stop()
 
 
 def read_ppm(path):
@@ -1010,6 +1334,7 @@ def build_qemu_argv(cfg, workdir, gdb_port=None, paused=False, dry=False):
         out += ['-device', d]
     out += usb_controller_argv(cfg)
     out += usb_msd_argv(cfg)
+    out += usb_mock_argv(cfg)
     out += usb_host_argv(cfg)
     out += argv
     if cfg['mode'] == 'run':
@@ -1082,11 +1407,17 @@ def do_smoke_or_run(cfg):
     os.makedirs(dumps)
     sock = os.path.join(workdir, 'qmp.sock')
 
-    argv = build_qemu_argv(cfg, workdir)
-    info('[qemu] ' + ' '.join(shlex.quote(s) for s in argv))
-    if os.path.exists(sock):
-        os.unlink(sock)
-    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=open(os.path.join(workdir, 'qemu.err'), 'wb'))
+    manager = UsbMockManager(cfg, workdir=workdir)
+    manager.start()
+    try:
+        argv = build_qemu_argv(cfg, workdir)
+        info('[qemu] ' + ' '.join(shlex.quote(s) for s in argv))
+        if os.path.exists(sock):
+            os.unlink(sock)
+        proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=open(os.path.join(workdir, 'qemu.err'), 'wb'))
+    except BaseException:
+        manager.stop()
+        raise
     try:
         q = connect_qmp(sock, proc)
         q.cmd('qmp_capabilities')
@@ -1111,6 +1442,7 @@ def do_smoke_or_run(cfg):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        manager.stop()
     return res
 
 
@@ -1382,12 +1714,18 @@ def do_debug(cfg):
         ensure_built(cfg, need_floppy=True)
     emit_gdbscript(cfg, gdb_port)
 
-    argv = build_debug_argv(cfg, build, gdb_port)
-    info('[qemu] ' + ' '.join(shlex.quote(s) for s in argv))
-    sock = os.path.join(build, 'qmp.sock')
-    if os.path.exists(sock):
-        os.unlink(sock)
-    proc = subprocess.Popen(argv, cwd=build)
+    manager = UsbMockManager(cfg, workdir=build)
+    manager.start()
+    try:
+        argv = build_debug_argv(cfg, build, gdb_port)
+        info('[qemu] ' + ' '.join(shlex.quote(s) for s in argv))
+        sock = os.path.join(build, 'qmp.sock')
+        if os.path.exists(sock):
+            os.unlink(sock)
+        proc = subprocess.Popen(argv, cwd=build)
+    except BaseException:
+        manager.stop()
+        raise
     term = terminal_command(cfg)
     if term is not None:
         info("[debug] waiting for gdb to connect on port %d (QEMU is paused until then); pid=%d" % (gdb_port, proc.pid))
@@ -1406,6 +1744,7 @@ def do_debug(cfg):
         if proc.poll() is None:
             subprocess.run(['kill', '-9', str(proc.pid)])
             proc.wait(timeout=10)
+    manager.stop()
 
 
 # ---------------------------------------------------------------------------
