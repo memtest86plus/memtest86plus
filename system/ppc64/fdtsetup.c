@@ -16,6 +16,7 @@
 
 #include "memsize.h"
 
+#include "dtscan.h"
 #include "fdt.h"
 #include "mmu.h"
 #include "opal.h"
@@ -452,6 +453,7 @@ void fdt_setup(uintptr_t fdt_addr)
     opal_init(opal_base, opal_entry);
 
     pci_scan_device_tree(fdt);
+    spd_scan_device_tree(fdt);
 
     // Our exception handlers are little-endian code. All the other CPUs are
     // still held by the firmware, as this call requires.
