@@ -16,4 +16,9 @@
  */
 void spd_scan_device_tree(const void *fdt);
 
+/**
+ * Finds the firmware's temperature sensors.
+ */
+void temp_scan_device_tree(const void *fdt);
+
 #endif // PPC64_DTSCAN_H

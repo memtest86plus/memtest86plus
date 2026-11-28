@@ -35,6 +35,7 @@
 #define OPAL_PCI_RESET          49
 #define OPAL_PCI_POLL           62
 #define OPAL_REINIT_CPUS        70
+#define OPAL_SENSOR_READ        88
 
 // The terminal number of the OPAL console.
 
@@ -256,6 +257,20 @@ bool opal_pci_map_dma_window(uint64_t phb_id, uint64_t pe_number, uint64_t table
     // address. We only use the first. The table has a single level.
     uint64_t window_id = pe_number << 1;
     return opal_call(phb_id, pe_number, window_id, 1, table_addr, table_size, page_size, OPAL_PCI_MAP_DMA_WINDOW) == OPAL_SUCCESS;
+}
+
+bool opal_sensor_read(uint32_t sensor, uint32_t *value)
+{
+    if (!opal_available()) return false;
+
+    // The second argument identifies the reading if it has to be delivered
+    // later. We only accept readings that are returned straight away.
+    uint32_t value_be = 0;
+    if (opal_call(sensor, 0, (uintptr_t)&value_be, 0, 0, 0, 0, OPAL_SENSOR_READ) != OPAL_SUCCESS) {
+        return false;
+    }
+    *value = __builtin_bswap32(value_be);
+    return true;
 }
 
 void opal_reboot(void)
