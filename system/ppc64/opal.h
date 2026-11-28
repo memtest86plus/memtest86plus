@@ -118,6 +118,13 @@ bool opal_pci_set_pe_all(uint64_t phb_id, uint64_t pe_number);
 bool opal_pci_map_dma_window(uint64_t phb_id, uint64_t pe_number, uint64_t table_addr, uint64_t table_size, uint64_t page_size);
 
 /**
+ * Reads one of the firmware's sensors, which are identified by the handles
+ * given in the device tree. Returns false if the reading isn't available.
+ * Temperatures are in degrees Celsius.
+ */
+bool opal_sensor_read(uint32_t sensor, uint32_t *value);
+
+/**
  * Reboots the machine. Returns only on failure.
  */
 void opal_reboot(void);

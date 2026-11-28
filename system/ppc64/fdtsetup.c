@@ -454,6 +454,7 @@ void fdt_setup(uintptr_t fdt_addr)
 
     pci_scan_device_tree(fdt);
     spd_scan_device_tree(fdt);
+    temp_scan_device_tree(fdt);
 
     // Our exception handlers are little-endian code. All the other CPUs are
     // still held by the firmware, as this call requires.
