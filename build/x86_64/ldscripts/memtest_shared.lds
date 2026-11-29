@@ -54,7 +54,7 @@ SECTIONS {
 		*(COMMON)
 		. = ALIGN(16);
 		_stacks = .;
-		*(.stacks)
+		KEEP(*(.stacks))
 		/* _end must be at least 256 byte aligned */
 		. = ALIGN(256);
 		_end = .;
