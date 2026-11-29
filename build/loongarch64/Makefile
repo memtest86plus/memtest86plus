@@ -25,7 +25,15 @@ else
 endif
 
 CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow -march=loongarch64 -DARCH_BITS=64 \
-         -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden
+         -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden \
+         -ffunction-sections -fstack-usage
+
+# Clang supports -fstack-usage but not GCC's call graph output.
+ifeq ($(findstring clang,$(shell $(CC) --version 2>/dev/null | head -n 1)),)
+  CFLAGS += -fcallgraph-info=su
+endif
+
+LDFLAGS = --gc-sections
 
 ifeq ($(DEBUG), 1)
   CFLAGS+=-ggdb3 -DDEBUG_GDB
@@ -107,6 +115,10 @@ APP_OBJS = app/badram.o \
 OBJS = boot/startup.o boot/efisetup.o $(SYS_OBJS) $(IMC_OBJS) $(LIB_OBJS) $(TST_OBJS) $(APP_OBJS)
 
 all: mt86plus
+
+.PHONY: stack-usage
+stack-usage: mt86plus
+	python3 ../../build/stack_usage.py $(OBJS)
 
 check:
 	@if [ -z ${DEBUG} ]; then\
@@ -203,8 +215,8 @@ FORCE:
 # then link it dynamically so I have full relocation information.
 
 memtest_shared: $(OBJS) $(MS_LDS) Makefile
-	$(LD) --warn-common -static -T $(MS_LDS) -o $@ $(OBJS) && \
-	$(LD) -shared -Bsymbolic -T $(MS_LDS) -o $@ $(OBJS)
+	$(LD) $(LDFLAGS) --warn-common -static -T $(MS_LDS) -o $@ $(OBJS) && \
+	$(LD) $(LDFLAGS) -shared -Bsymbolic -T $(MS_LDS) -o $@ $(OBJS)
 
 memtest_shared.bin: memtest_shared
 	$(OBJCOPY) -O binary -R .eh_frame -R .comment $< memtest_shared.bin
