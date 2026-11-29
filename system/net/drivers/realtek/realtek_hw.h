@@ -237,6 +237,14 @@ enum realtek_legacy_status {
 #define RTL_PHYSTATUS_10M	0x04	/**< 10Mbps */
 #define RTL_PHYSTATUS_LINKSTS	0x02	/**< Link ok */
 #define RTL_PHYSTATUS_FULLDUP	0x01	/**< Full duplex */
+/* memtest86+ adaptation: RTL8127 high-speed PHY status bits. */
+#define RTL_PHYSTATUS_1000ML	0x080000UL /**< 1000Mbps link */
+#define RTL_PHYSTATUS_10000MF	0x004000UL /**< 10Gbps full-duplex */
+#define RTL_PHYSTATUS_10000ML	0x002000UL /**< 10Gbps link */
+#define RTL_PHYSTATUS_5000MF	0x001000UL /**< 5Gbps full-duplex */
+#define RTL_PHYSTATUS_5000ML	0x000800UL /**< 5Gbps link */
+#define RTL_PHYSTATUS_2500MF	0x000400UL /**< 2.5Gbps full-duplex */
+#define RTL_PHYSTATUS_2500ML	0x000200UL /**< 2.5Gbps link */
 
 /** Transmit Priority Polling Register (byte, 8139C+ only) */
 #define RTL_TPPOLL_8139CP 0xd9
@@ -261,6 +269,11 @@ enum realtek_legacy_status {
 #define RTL_MCU_VER_8126A_3 0x0060
 #define RTL_RSS_CTRL_8125 0x4500
 #define RTL_Q_NUM_CTRL_8125 0x4800
+/* memtest86+ adaptation: RTL8127 copper advertisement. */
+#define RTL_PHY_2500_CTRL_8127 0xa5d4
+#define RTL_ADV_2500FULL_8127 0x0080
+#define RTL_ADV_5000FULL_8127 0x0100
+#define RTL_ADV_10000FULL_8127 0x1000
 #define RTL_MAC0_BKP 0x19e0
 #define RTL_RMS 0xda
 
@@ -365,6 +378,8 @@ struct realtek_nic {
 	int have_phy_regs;
 	/** OCP access is available */
 	int have_ocp;
+	/** Current GPHY OCP page base */
+	uint32_t ocp_base;
 	/** MAC version */
 	unsigned int mac_ver;
 	/** MAC configuration */

@@ -15,11 +15,16 @@ capability/BAR fixtures; memory-map/heap/DMA bounds; UC aliases and neighbouring
 RAM; parser limits; independent packet checksum fixtures; serial MTLOG bytes;
 queue overflow and locking; ownership, relocation, deadlines and stop failures;
 ANSI rendering and publication order. The re-imported Intel, IntelX and Realtek
-fixtures model register and ring behavior; Realtek also checks RTL8125/RTL8126
-matching and BAR sizing. The tg3, skge, sky2, bnxt and Marvell fixtures keep
-match, budget and failure-path coverage without emulating a full device. Normal
-hosted assertions are used. The MTLOG version fixture is generated from
-`app/version.h`, so no architecture-generated header is required.
+fixtures model register and ring behavior; Realtek checks
+RTL8125/RTL8126/RTL8127 matching, BAR sizing, RTL8127 bring-up and diagnostics.
+The tg3, skge, sky2 and bnxt fixtures keep match, budget and failure-path
+coverage, and all four also check their driver diagnostic snapshots; Marvell
+additionally checks AQC107/AQC113 diagnostics without emulating a full device.
+Normal hosted assertions are used. The MTLOG version fixture is generated from
+`app/version.h`, so no architecture-generated header is required. Diagnostic
+snapshots are built only for drivers listed in `NET_DRIVERS_DIAGS`; the
+generated list must be a subset of `NET_DRIVERS` and is empty by default, in
+which case the per-interface diagnostic storage is compiled out.
 
 The provenance check validates the lock, GPL/BSD notices, imported-file
 mapping and tg3 firmware exclusion. With `--upstream`, it also compares the original source
@@ -77,7 +82,7 @@ Outputs are `result.json`, `frames.bin` (network-order length-prefixed Ethernet
 frames), `udp.bin`, `serial.log`, `qemu.stderr`, optional `capture-nN.pcap` and
 `trace.log`. These are emulation results, not physical-adapter evidence. QEMU
 does not emulate the imported tg3, skge, intelx, sky2, bnxt or marvell drivers,
-or RTL8125/RTL8126.
+or RTL8125/RTL8126/RTL8127.
 
 For a physical or VFIO NIC, use `tools/mttrace.py network` on the peer; it is
 passive and relies on the host OS/router for ARP:

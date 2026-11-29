@@ -51,12 +51,18 @@ internal, and the build links only the memtest object plus the shared
   the read-only 93C46/93C56 helper; PHY access uses the local MII helpers.
   CRC subtraction, length validation and ownership barriers precede handoff.
   RTL8125/RTL8126 support uses compact vendor-derived EPHY/PHY tables, OCP/CSI
-  access and the 8125 data path; Linux per-variant PHY sequences and firmware
-  loading are not imported. The driver is GPL-2.0-only. Not imported: iPXE
-  NVO/VPD, SPI bit-bashing, interrupts, VLAN/DAC/checksum offloads and dynamic
-  RX buffers. The port masks every interrupt source at open instead of
-  importing the iPXE interrupt hook. RTL8139 is validated with QEMU;
-  RTL8125/RTL8126 are build/hosted only.
+  access and the 8125 data path. RTL8127 copper support is adapted from Linux
+  7.3.6 (`r8169` RTL_GIGA_MAC_VER_80 and the static `rtl8127a_1_hw_phy_config`
+  sequence) with r8127-11.017.02 as the secondary reference. GPHY OCP page
+  selection mirrors the Linux r8169 software page-tracking implementation; no
+  firmware or vendor MAC/PHY MCU patch tables are loaded. Linux per-variant
+  PHY sequences and firmware loading are not imported for RTL8125/RTL8126.
+  The driver is GPL-2.0-only. Not imported: iPXE NVO/VPD, SPI bit-bashing,
+  interrupts, VLAN/DAC/checksum offloads and dynamic RX buffers, and RTL8127
+  SFP/fiber, RSS, TX no-close, PTP, MACsec and DASH. The port masks every
+  interrupt source at open instead of importing the iPXE interrupt hook.
+  RTL8139 is validated with QEMU; RTL8125/RTL8126/RTL8127 are build/hosted
+  only.
 
 * `drivers/skge/skge_hw.c/.h`, `skge_memtest.c/.h`: Stephen Hemminger's Marvell
   Yukon/SysKonnect driver as adapted for iPXE. Port 0 is exposed. Upstream
@@ -115,7 +121,7 @@ helpers are `ipxe/mii.c` and `ipxe/mii.h` from the same pin.
 Hosted register tests establish software behavior. QEMU and physical testing
 must be reported separately; a PCI match does not imply hardware validation.
 QEMU coverage currently exists for Intel e1000/e1000e and Realtek rtl8139;
-RTL8125/RTL8126 are build/hosted only.
+RTL8125/RTL8126/RTL8127 are build/hosted only.
 Preliminary physical coverage exists for sky2 on a Marvell 88E8055
 (`11ab:4363` revision 13) in a Samsung R510/P510: link detection, interface
 selection and MTLOG startup were verified. The first run exposed startup queue

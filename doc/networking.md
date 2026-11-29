@@ -107,23 +107,23 @@ control/status/filter registers, RX/TX ring head/tail positions, DMA addresses,
 producer/consumer indexes and ring control. For `intelx`, the words cover
 control, link, receive, transmit and filter registers, ring head/tail
 positions, ring DMA addresses, producer/consumer indexes, and driver flags.
-For `skge`, they cover chip/PHY
-identity, RAM and interrupt configuration, control/GPIO/MAC registers, link
-settings, ring DMA and TX/RX ring indexes. For `sky2`, they cover chip flags,
-TX/RX indexes, receive data size, LE and status-ring DMA, link/flow state,
-first TX/RX ring DMA, and control/GPIO registers. For `tg3`, they cover
-PCI/PHY identity, link configuration and active state, MAC/MI/RX/TX/GRC/DMA
-control, TX/RX indexes, and the TX DMA mapping. For `bnxt`, they cover cached
-chip and port identity, HWRM status, link state, ring indexes and counts, and
-the transmit DMA address. The `bnxt` snapshot does not issue HWRM commands. For
-Marvell AQC107/AQC113, the words cover backend and PCI revision, link and
-firmware status, chip identity, ring DMA addresses and indexes, DMA
-receive/transmit counters, RX drop and MAC error counters, cached link state
-and mailbox address. For Realtek RTL8125/RTL8126, the words cover MAC version,
-configuration method and flags, PCI device/revision, TxConfig/RxConfig, PHY
-status, TPPoll, ring DMA addresses and indexes, MAC address, RMS/CPCR and MISC.
-All snapshots are read-only and do not reset devices, issue firmware commands
-or read write-one-to-clear interrupt status.
+For `skge`, they cover chip/PHY identity, RAM and interrupt configuration,
+control/GPIO/MAC registers, link settings, ring DMA and TX/RX ring indexes.
+For `sky2`, they cover chip flags, TX/RX indexes, receive data size, LE and
+status-ring DMA, link/flow state, first TX/RX ring DMA, and control/GPIO
+registers. For `tg3`, they cover PCI/PHY identity, link configuration and
+active state, MAC/MI/RX/TX/GRC/DMA control, TX/RX indexes, and the TX DMA
+mapping. For `bnxt`, they cover cached chip and port identity, HWRM status,
+link state, ring indexes and counts, and the transmit DMA address. The `bnxt`
+snapshot does not issue HWRM commands. For Realtek RTL8125/RTL8126/RTL8127,
+the words cover MAC version, configuration method and flags, PCI
+device/revision, TxConfig/RxConfig, PHY status, TPPoll, ring DMA addresses and
+indexes, MAC address, RMS/CPCR and MISC. For Marvell AQC107/AQC113, the words
+cover backend and PCI revision, link and firmware status, chip identity, ring
+DMA addresses and indexes, DMA receive/transmit counters, RX drop and MAC error
+counters, cached link state and mailbox address. All snapshots are read-only
+and do not reset devices, issue firmware commands or read write-one-to-clear
+interrupt status.
 
 Link transitions are reported as separate MTLOG records:
 
@@ -299,7 +299,7 @@ physical hardware coverage. A physical test report must
 identify PCI vendor/device ID, revision, adapter/board model, firmware boot
 mode and toolchain, and retain packet captures across relocation, link loss,
 master changes and reboot. QEMU covers Intel e1000/e1000e and Realtek
-rtl8139; RTL8125/RTL8126 support is build/hosted only. Preliminary physical
+rtl8139; RTL8125/RTL8126/RTL8127 support is build/hosted only. Preliminary physical
 coverage exists for sky2 on a Marvell 88E8055
 (`11ab:4363` revision 13) in a Samsung R510/P510: link detection, interface
 selection and MTLOG startup were verified. The first run exposed startup queue
