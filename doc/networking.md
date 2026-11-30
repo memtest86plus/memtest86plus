@@ -351,12 +351,21 @@ MTLOG equality, maxpasses reboot and periodic full screen redraw. Two x86_64
 e1000 targets also pass with an explicit gateway. CI defines native GCC builds
 and GCC/Clang hosted jobs; those CI jobs have not been run locally.
 
+AArch64 QEMU `virt` validation (AAVMF firmware, 1024 MiB RAM, `cortex-a72`)
+passes with emulated e1000 (`8086:100e` revision 03, intel) and RTL8139
+(`10ec:8139` revision 20, realtek) adapters. Both `NET_RX=1` runs reported
+`selected=1 state=2 link=1`, resolved ARP, emitted MTLOG over UDP with
+`txerr=0`, and completed a one-pass run with zero memory errors and
+`ev=done passes=1 status=pass`. This is emulated validation only; physical
+AArch64 hardware, non-coherent DMA platforms and the other driver families
+have not been validated there.
+
 Hosted mocks and emulated output validate software paths; they cannot establish
 physical hardware coverage. A physical test report must
 identify PCI vendor/device ID, revision, adapter/board model, firmware boot
 mode and toolchain, and retain packet captures across relocation, link loss,
 master changes and reboot. QEMU covers Intel e1000/e1000e/igb and Realtek
-rtl8139; RTL8125 support is build/hosted only. Build `9870ad4`
+rtl8139. Build `9870ad4`
 completed a full first pass with zero errors for Realtek RTL8126
 (`10ec:8126` revision 01, `41:00.0`) in an HP ProLiant DL560 Gen9 (Intel
 Xeon E5-4669 v4, 262016 MiB RAM)
@@ -528,8 +537,8 @@ stress and bit-fade tests, with no test-time pile-ups. The earlier X550
 stall was the fixed-lifetime ARP entry expiring during long quiet phases;
 refreshing a used entry keeps the log path flowing.
 
-IntelX now has focused physical coverage (tests 3 and 10) with a full pass
-pending; tg3, bnxt and Marvell have physical coverage as noted above and
+IntelX now has full-pass physical coverage with 82599 and X540-AT2 as recorded
+below; tg3, bnxt and Marvell have physical coverage as noted above and
 below, and there is no QEMU model for AQtion.
 A later four-target run with build `8d937ce` (`9.10.8d937ce`, RTC 2026-12-04
 00:39:13) on an ASUSTeK M4A78LT-M-LE (AMD Athlon II X4 640, 8126 MiB RAM)
@@ -796,3 +805,144 @@ starvation that build `463c409` hit on the BCM5751. The RTL8111F accumulated 7
 at 1 and the AQC107S at 0; retries kept the four streams synchronized. The
 captured excerpt ends during pass 0 test 5 at `ts=124.4` (4% of pass 0), so a
 completed pass with this combination is still pending.
+
+Build `74c7910` (`9.10.74c7910`), which flushes log events more frequently
+from `log_event()`, ran three four-target configurations on an ASUSTeK
+M4A78LT-M-LE (AMD Athlon II X4 640, 8126 MiB DDR3-1333 ECC RAM). The first,
+selecting RTL8111C (`10ec:8168` revision 02 at `02:00.0`), Intel 82574L
+(`8086:10d3` revision 00 at `03:00.0`), DGE-528T (`1186:4300` revision 10 at
+`05:06.0`) and SK-9521 (`1148:4320` revision 18 at `05:07.0`), remained OK
+for more than two passes. The second, selecting RTL8127 (`10ec:8127` revision
+05 at `02:00.0`), BCM5751 (`14e4:165a` revision 00 at `03:00.0`, tg3),
+Netgear GA-311 RTL8169S (`10ec:8169` revision 10 at `05:06.0`) and a generic
+RTL8169SC (`10ec:8169` revision 10 at `05:07.0`), completed all four passes
+(`ts=10538.1 ev=done passes=4 status=pass`). The third selected RTL8125
+(`10ec:8125` revision 05 at `02:00.0`, its first physical hardware run),
+BCM5751, GA-311 RTL8169S and RTL8139C (`10ec:8139` revision 10 at `05:07.0`).
+RTL8125, BCM5751 and GA-311 remained operational, but the RTL8139C failed: it
+was detected by the Realtek driver in legacy mode yet reported
+`selected=0 state=3 link=1` (`state=3` is `NET_FAILED`), produced no output,
+and accumulated `records_lost` while the other targets continued. The memory
+test still passed its completed tests with zero errors.
+
+A rerun of the same four-target configuration with the legacy-mode poll fix
+(build `f84d042`, version `9.10.f84d042`, RTC 2026-12-18 20:49:16) completed
+all four passes on the same ASUSTeK M4A78LT-M-LE. The image was `NET_RX=1`,
+but every target received an explicit next-hop MAC, so the receive path
+remained effectively unused. RTL8125, BCM5751, GA-311 RTL8169S and RTL8139C
+all reported `selected=1 state=2 link=1` at 3.2 s; the RTL8139C stayed in
+legacy mode (`diag[0]=00000001`) with its TX counters advancing, `lost=0`
+throughout, and `ts=10531.5 ev=done passes=4 status=pass`. This confirms the
+wrapper poll fix keeps the descriptor-less legacy RTL8139 path operational
+without affecting the other Realtek or tg3 targets.
+
+Build `f84d042` (`9.10.f84d042`), again a `NET_RX=1` image whose four targets
+all used explicit next-hop MACs (so the receive path was bypassed; netdiag
+reported `mode=0 nbr=1 arp=0 arpmiss=0`), completed two four-target runs on
+an HP ProLiant DL560 Gen9 (Intel Xeon E5-4669 v4, 262016 MiB RAM,
+DDR4-2397). The first selected Broadcom BCM5719 (`14e4:1657` revision 01 at
+`03:00.0`, tg3), RTL8111F (`10ec:8168` revision 07 at `04:00.0`), Intel
+82571EB/82571GB (`8086:105e` revision 06 at `07:00.0`) and RTL8126
+(`10ec:8126` revision 01 at `41:00.0`). All four reported
+`selected=1 state=2 link=1` at 4.0 s, with `txerr=0` and `lost=0` throughout.
+Pass 0 completed with zero errors at
+`ts=1874.0 ev=pass_end pass=0 errors=0 status=pass`, pass 1 at `ts=7451.8`,
+and the run ended with `ts=7451.8 ev=done passes=2 status=pass`.
+
+The second run selected BCM5719 (`14e4:1657` revision 01 at `03:00.0`, tg3),
+Intel 82599 (`8086:10fb` revision 01 at `0a:00.0`, SFP+ with a DAC cable,
+intelx), AQC107S (`1d6a:87b1` revision 02 at `47:00.0`, marvell) and AQC113
+(`1d6a:04c0` revision 03 at `4a:00.0`, marvell). Intel 82599 and AQC107S
+reported `link=1` at 4.0 s, while AQC113 logged
+`ts=7.2 ev=netlinkup pci=0000:4a:00.0 id=1d6a:04c0 driver=marvell link_ms=7230`.
+The other three targets held `txerr=0` and `lost=0`. Pass 0 completed with
+zero errors at `ts=1873.6 ev=pass_end pass=0 errors=0 status=pass`, and the
+excerpt reaches pass 1 test 7 at `ts=3372.0`. AQC113 retained the five early
+`records_lost` seen while its slow uplink was coming up (`lost=5` from
+`ts=30.1` onward), matching the previously observed early-loss behavior.
+
+A single-pass control run on the same build (`f84d042`, version
+`9.10.f84d042`, RTC 2026-12-19 01:02:49) and the same ASUSTeK M4A78LT-M-LE
+used an all-Realtek target set: RTL8111C (`10ec:8168` revision 02 at
+`02:00.0`), RTL8125 (`10ec:8125` revision 05 at `03:00.0`), RTL8139
+(`10ec:8139` revision 10 at `05:06.0`) and GA-311 RTL8169S (`10ec:8169`
+revision 10 at `05:07.0`). The image was `NET_RX=1` with explicit next-hop
+MACs, and netdiag reported `mode=0 nbr=1 arp=0 arpmiss=0`. All four reported
+`selected=1 state=2 link=1` at 3.2 s, held `txerr=0` and `lost=0` throughout,
+and pass 0 completed with zero errors at
+`ts=1070.7 ev=pass_end pass=0 errors=0 status=pass`.
+
+A control run on the same build (`f84d042`, version `9.10.f84d042`, RTC
+2026-12-19 01:26:13) and the same ASUSTeK M4A78LT-M-LE selected Intel 82574L
+(`8086:10d3` revision 00 at `02:00.0`), RTL8127 (`10ec:8127` revision 05 at
+`03:00.0`), SK-9521 (`1148:4320` revision 18 at `05:06.0`) and DGE-528T
+(`1186:4300` revision 10 at `05:07.0`), reversing the PCIe/PCI slot ordering
+of some earlier runs. The image was `NET_RX=1` with explicit next-hop MACs
+(`mode=0 nbr=1 arp=0`). All four reported `selected=1 state=2 link=1` at
+3.2 s, held `txerr=0` and `lost=0` throughout, and pass 0 completed with
+zero errors at `ts=1070.1 ev=pass_end pass=0 errors=0 status=pass`; pass 1
+then started and reached test 3 at `ts=1082.2` with `errors=0`.
+
+A `NET_RX=1` run on build `f84d042` (`9.10.f84d042`, RTC 2026-12-19
+17:31:10) on an HP ProLiant DL380 Gen9 (Intel Xeon E5-2667 v4, 130944 MiB
+RAM, DDR4-2397) selected BCM5719 (`14e4:1657` revision 01 at `02:00.0`,
+tg3) in RX-less mode with an explicit target MAC, and BCM57416 (`14e4:16d8`
+revision 01 at `04:00.0`, bnxt) in RX mode. BCM5719 reported
+`selected=1 state=2 link=1` at 3.0 s with `lost=0`. BCM57416 started at
+`link=0` because its switch-side cable was not plugged in initially, then
+logged `ts=113.9 ev=netlinkup pci=0000:04:00.0 id=14e4:16d8 driver=bnxt
+link_ms=113922`; the delayed link resulted in a loss of 3 packets on that
+target (`lost=3`). Both targets held `txerr=0`, completed pass 0 with zero
+errors at `ts=2659.8 ev=pass_end pass=0 errors=0 status=pass`, and completed
+pass 1 with zero errors at
+`ts=10679.0 ev=pass_end pass=1 errors=0 status=pass`; pass 2 was in progress
+in the excerpt.
+
+Build `a8e6817` (`9.30.a8e6817`, RTC 2026-12-20 18:37:49) completed a full
+first pass with zero errors on a Dell PowerEdge R820 (Dell Inc. `0RN9TC`
+motherboard, Intel Xeon E5-4627 v2 at 3.30 GHz, 262081 MiB RAM, DDR3-1867)
+with one interface of a 2 x BCM5720 NIC selected: BCM5720
+(`14e4:165f` revision 00 at `01:00.0`, tg3). The other three functions
+(`01:00.1`, `02:00.0` and `02:00.1`) were unselected. The selected interface
+reported `state=2 link=1` at 3.6 s, with `nbr=1 arp=0 arpmiss=0 arpdrop=0`,
+`txerr=0`, `rxdrop=0`, `rxother=0`, `linkdrop=0` and `lost=0` throughout.
+Pass 0 completed at `ts=4621.7 ev=pass_end pass=0 errors=0 status=pass`, and
+pass 1 then started and reached test 3 at `ts=4644.9` with `errors=0`.
+
+Build `a8e6817` (`9.30.a8e6817`) also completed two passes in approximately
+1 h 50 min on an ASUS RS904A (KGPX-Q32-QDR-1U) with 4 x AMD Opteron 6272
+processors and 16 x 8 GB DDR3-1600, using one port of an Intel 82580 NIC.
+This was a console-mode run without MTLOG capture; the netconsole output
+displayed correctly in a `screen` session throughout the two passes.
+
+Build `7c9651b` (`9.30.7c9651b`, RTC 2026-12-24 20:05:37) completed a
+single-pass run with zero errors on an HP ProLiant DL560 Gen9 (Intel Xeon
+E5-4669 v4, 262016 MiB RAM, DDR4-2397 CAS 17-17-17-39). It selected Broadcom
+BCM5719 (`14e4:1657` revision 01 at `03:00.0`, tg3), Intel 82571EB/82571GB
+(`8086:105e` revision 06 at `07:00.0`, intel), Intel 82599 (`8086:10fb`
+revision 01 at `0a:00.0`, intelx) and Intel X540-AT2 (`8086:1528` revision 01
+at `44:00.0`, intelx). The unselected controllers were BCM5719 functions 1-3,
+the second 82571, 82599 and X540 functions, RTL8111F (`10ec:8168` revision 07
+at `04:00.0`), RTL8126 (`10ec:8126` revision 01 at `41:00.0`), AQC107S
+(`1d6a:87b1` revision 02 at `47:00.0`) and AQC113 (`1d6a:04c0` revision 03 at
+`4a:00.0`). All four selected interfaces reported `selected=1 state=2 link=1`
+at 4.0 s and `nbr=1 arp=0 arpmiss=0` with `txerr=0`, `rxdrop=0`, `rxother=0`,
+`linkdrop=0` and `lost=0` throughout. Pass 0 ended at
+`ts=1873.1 ev=pass_end pass=0 errors=0 status=pass`, followed by
+`ts=1873.1 ev=done passes=1 status=pass`. This completes the physical retest
+of the X540-AT2 2 MiB aperture after the MMIO mapping fix.
+
+Build `7c9651b` (`9.30.7c9651b`, RTC 2026-12-24 21:06:34) completed a
+second single-pass run with zero errors on the same DL560 Gen9. It selected
+RTL8111F (`10ec:8168` revision 07 at `04:00.0`, realtek), RTL8126
+(`10ec:8126` revision 01 at `41:00.0`, realtek), AQC107S (`1d6a:87b1`
+revision 02 at `47:00.0`, marvell) and AQC113 (`1d6a:04c0` revision 03 at
+`4a:00.0`, marvell). RTL8111F, RTL8126 and AQC107S reported
+`selected=1 state=2 link=1` at 4.0 s; AQC113 reported `state=2 link=0`
+initially and logged
+`ts=7.1 ev=netlinkup pci=0000:4a:00.0 id=1d6a:04c0 driver=marvell link_ms=7116`.
+AQC113 reported `lost=9` from `ts=30.0` through pass end, matching the usual
+early loss while its slow link comes up; the other three selected interfaces
+held `txerr=0` and `lost=0` throughout. Pass 0 ended at
+`ts=1873.0 ev=pass_end pass=0 errors=0 status=pass`, followed by
+`ts=1873.0 ev=done passes=1 status=pass`.
