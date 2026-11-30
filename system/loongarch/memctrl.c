@@ -49,3 +49,18 @@ void memctrl_poll_ecc(void)
         return;
     }
 }
+
+void memctrl_decode_init(void)
+{
+}
+
+bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc)
+{
+    (void)pa; (void)loc;
+    return false;
+}
+
+const char *memctrl_decode_status(void)
+{
+    return "unsupported platform";
+}
