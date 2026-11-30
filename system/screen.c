@@ -73,6 +73,8 @@ static uint32_t lfb_pallete[16];
 
 static lfb_rotate_t lfb_rotate = LFB_TOP_UP;
 
+static screen_fb_t native_fb;
+
 static int cell_width  = FONT_WIDTH;
 static int cell_height = FONT_HEIGHT;
 
@@ -303,7 +305,17 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
     }
 }
 
+static void hold_put_char(int row, int col, uint8_t ch, uint8_t attr)
+{
+    shadow_buffer[row][col].ch   = ch;
+    shadow_buffer[row][col].attr = attr;
+}
+
 static void (*put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static void (*held_put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static bool screen_held = false;
 
 static void put_value(int row, int col, uint16_t value)
 {
@@ -367,6 +379,14 @@ void screen_init(void)
         set_write_combining(lfb_base, lfb_height * lfb_stride);
 
         if ((screen_info->capabilities & LFB_CAPABILITY_MT_NATIVE) && lfb_bytes_per_pixel == 4 && !lfb_rotate) {
+            native_fb.base      = lfb_base;
+            native_fb.width     = lfb_width;
+            native_fb.height    = lfb_height;
+            native_fb.stride    = lfb_stride / 4;
+            native_fb.red_pos   = screen_info->red_pos;
+            native_fb.green_pos = screen_info->green_pos;
+            native_fb.blue_pos  = screen_info->blue_pos;
+
             // Scale the display by the largest half-integer factor that fits.
             int scale_x2 = MAX_SCALE_X2;
             while (scale_x2 > 2 && (SCREEN_WIDTH  * FONT_WIDTH  * scale_x2 / 2 > lfb_width
@@ -429,6 +449,41 @@ void screen_init(void)
         }
     } else if (screen_info->orig_video_isVGA != VIDEO_TYPE_NONE) {
         vga_buffer = (vga_buffer_t *)(0xb8000);
+    }
+}
+
+bool screen_hold(screen_fb_t *fb)
+{
+    if (native_fb.base == 0 || screen_held) {
+        return false;
+    }
+    *fb = native_fb;
+    held_put_char = put_char;
+    put_char = hold_put_char;
+    screen_held = true;
+    return true;
+}
+
+void screen_release(void)
+{
+    if (!screen_held) return;
+    screen_held = false;
+    put_char = held_put_char;
+
+    uint32_t *line = (uint32_t *)native_fb.base;
+    for (int y = 0; y < native_fb.height; y++) {
+        for (int x = 0; x < native_fb.width; x++) {
+            line[x] = 0;
+        }
+        line += native_fb.stride;
+    }
+    // Invert the shadow copy so that put_char() can't skip any cell.
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            shadow_buffer[row][col].value = ~cell.value;
+            put_char(row, col, cell.ch, cell.attr);
+        }
     }
 }
 
