@@ -60,6 +60,11 @@ void get_imc_config_intel_mtl(void)
 
     uintptr_t mchbar_addr = map_region(mmio_reg, MTL_MMR_WINDOW_RANGE, false);
 
+    // DIMM decoder: ARL-S only (MTL: one DIMM per MC, LNL / PTL: other layout).
+    if (imc.family == IMC_ARL) {
+        get_mad_intel_adl(mchbar_addr, INTEL_MAD_ARL);
+    }
+
     // Get channel configuration & IMC width
     cha = *(uintptr_t*)(mchbar_addr + MTL_MMR_CH0_DIMM_REG);
     tmp = *(uintptr_t*)(mchbar_addr + MTL_MMR_IC_DECODE);

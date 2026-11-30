@@ -28,13 +28,15 @@ typedef struct {
 extern imc_view_t imc_view;
 
 /**
- * Intel MAD address decoder for the client families (SKL to RKL): register
+ * Intel MAD address decoder for the client families (SKL to ARL): register
  * snapshot taken at init, decoded by pure integer math.
  */
 
 typedef enum {
     INTEL_MAD_SKL,          // SKL / KBL / CFL / CML: sizes x 1 GB
-    INTEL_MAD_ICL           // RKL: sizes x 512 MB (datasheet vol. 2 636761)
+    INTEL_MAD_ICL,          // RKL: sizes x 512 MB (datasheet vol. 2 636761)
+    INTEL_MAD_ADL,          // ADL / RPL: two MCs with the RKL fields
+    INTEL_MAD_ARL           // ARL-S: as ADL, 1-bit fields, no MEMORY_SLICE_HASH
 } intel_mad_layout_t;
 
 typedef struct {
@@ -43,17 +45,19 @@ typedef struct {
     uint32_t    mad_dimm[2];
     uint32_t    ch_hash;
     uint32_t    ch_ehash;
+    uint32_t    mc_hash;        // ADL and ARL layouts only
 } intel_mc_snap_t;
 
 typedef struct {
     bool            valid;
     uint8_t         layout;
-    intel_mc_snap_t mc;
+    intel_mc_snap_t mc[2];      // SKL and ICL layouts: mc[0] only
     uint32_t        tolud;
     uint64_t        tom;
     uint64_t        touud;
-    uint64_t        remap_base;
+    uint64_t        remap_base;     // SKL and ICL layouts only
     uint64_t        remap_limit;
+    uint32_t        ms_hash;        // ADL only: MEMORY_SLICE_HASH (MC select)
 } intel_mad_snap_t;
 
 extern intel_mad_snap_t intel_mad;
@@ -61,10 +65,13 @@ extern intel_mad_snap_t intel_mad;
 /* Takes the register snapshot and fills imc_view (intel_skl.c, also RKL). */
 void get_mad_intel(uintptr_t mchbar_addr, intel_mad_layout_t layout);
 
+/* Same for the two MCs of ADL and ARL (intel_adl.c). */
+void get_mad_intel_adl(uintptr_t mchbar_addr, intel_mad_layout_t layout);
+
 /* Fills view from the snapshot. False if unsupported (view untouched). */
 bool intel_mad_view(const intel_mad_snap_t *snap, imc_view_t *view);
 
-/* Decodes pa to channel and DIMM. False if pa is not in DRAM. */
+/* Decodes pa to MC, channel and DIMM. False if pa is not in DRAM. */
 bool intel_mad_decode(const intel_mad_snap_t *snap, uint64_t pa, dram_loc_t *loc);
 
 /**
