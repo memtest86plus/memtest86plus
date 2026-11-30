@@ -10,7 +10,10 @@
 
 #include "config.h"
 #include "cpuinfo.h"
+#include "smbios.h"
 #include "spd.h"
+
+#include "string.h"
 
 #include "memctrl.h"
 #include "imc/imc.h"
@@ -267,6 +270,8 @@ void memctrl_poll_ecc(void)
 
 void memctrl_decode_init(void)
 {
+    uint8_t slot_order[MAX_SPD_SLOT];
+
     // AM4: SPD addresses go by DIMM first (A1 0x50, B1 0x51, A2 0x52, B2 0x53).
     slot_layout = (amd_df.client && !amd_df.ddr5) ? LAYOUT_DIMM_MAJOR : LAYOUT_CH_MAJOR;
     if (amd_df.umc0_b) {
@@ -279,6 +284,23 @@ void memctrl_decode_init(void)
     }
 
     decode_state = decode_check();
+
+    // Firmware lists sockets by channel, then DIMM: give the SPD slots that way.
+    for (int slot = 0; slot < MAX_SPD_SLOT; slot++) {
+        slot_order[slot] = slot;
+    }
+    if (slot_layout & LAYOUT_DIMM_MAJOR) {
+        slot_order[1] = 2;
+        slot_order[2] = 1;
+    }
+    // ARL: channel A, listed first unless B is, has the second SPD address pair.
+    if (imc.family == IMC_ARL && strstr(dmi_slot_info[0].locator, "ChannelB") == NULL) {
+        slot_order[0] = 2;
+        slot_order[1] = 3;
+        slot_order[2] = 0;
+        slot_order[3] = 1;
+    }
+    smbios_map_spd_slots(slot_order);
 }
 
 bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc)
