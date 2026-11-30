@@ -25,6 +25,8 @@ imc_view_t imc_view;
 
 typedef enum {
     DECODE_UNSUPPORTED,
+    DECODE_BAD_MAP,
+    DECODE_BAD_TOPOLOGY,
     DECODE_DISABLED,
     DECODE_NO_SPD,
     DECODE_SPD_MISMATCH,
@@ -33,8 +35,9 @@ typedef enum {
 } decode_state_t;
 
 // SPD slot (SMBus address - 0x50) of a DIMM position, for two channels of two DIMMs.
-#define LAYOUT_CH_MAJOR     0x0     // 2 x channel + DIMM
+#define LAYOUT_CH_MAJOR     0x0     // 2 x channel + DIMM: Intel, AMD AM5
 #define LAYOUT_CH_SWAP      0x1     // MC channel 0 is board channel B
+#define LAYOUT_DIMM_MAJOR   0x2     // 2 x DIMM + channel: AMD AM4
 #define LAYOUT_MC_CHANNEL   0x4     // two MCs: an MC per board channel
 #define LAYOUT_MC_HALF      0x8     // two MCs: each holds half of every DIMM
 
@@ -54,12 +57,17 @@ static uint8_t slot_map[IMC_VIEW_MAX_MC][IMC_VIEW_MAX_CH][IMC_VIEW_MAX_DIMM];
 static uint8_t topology_slot(slot_layout_t layout, uint8_t mc, uint8_t ch, uint8_t dimm)
 {
     uint8_t chan = mc * imc_view.n_ch + ch;
+    uint8_t n_chan = imc_view.n_mc * imc_view.n_ch;
 
     if (layout & (LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF)) {
         chan = (layout & LAYOUT_MC_CHANNEL) ? mc : ch;
+        n_chan = 2;
     }
     if (layout & LAYOUT_CH_SWAP) {
         chan ^= 1;
+    }
+    if (layout & LAYOUT_DIMM_MAJOR) {
+        return dimm * n_chan + chan;
     }
     return chan * IMC_VIEW_MAX_DIMM + dimm;
 }
@@ -110,9 +118,16 @@ static decode_state_t check_view(slot_layout_t layout, bool any_dimm)
 static decode_state_t decode_check(void)
 {
     const spd_info *ref = NULL;
+    bool amd = (amd_df.status != AMD_DF_NO_SNAPSHOT);
 
     if (!enable_dimm_decode) {
         return DECODE_DISABLED;
+    }
+    if (amd_df.status == AMD_DF_BAD_REVISION) {
+        return DECODE_BAD_MAP;
+    }
+    if (amd_df.status == AMD_DF_BAD_TOPOLOGY) {
+        return DECODE_BAD_TOPOLOGY;
     }
     if (imc_view.n_mc == 0 || imc_view.n_mc > IMC_VIEW_MAX_MC || imc_view.n_ch > IMC_VIEW_MAX_CH) {
         return DECODE_UNSUPPORTED;
@@ -127,14 +142,14 @@ static decode_state_t decode_check(void)
         return DECODE_NO_SPD;
     }
 
-    if (imc_view.n_mc == 1) {
+    if (!amd && imc_view.n_mc == 1) {
         return check_view(slot_layout, false);
     }
 
-    // Platform layout first, then swapped channels, then the other use of the MCs.
+    // Platform layout first, then swapped channels, then the other AMD/Intel rule.
     // Then again with any_dimm: boards with one DIMM per channel vary.
-    slot_layout_t other = LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF;
-    if (intel_mad.layout == INTEL_MAD_ARL) {
+    slot_layout_t other = amd ? LAYOUT_DIMM_MAJOR : LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF;
+    if (!amd && intel_mad.layout == INTEL_MAD_ARL) {
         other = 0;
     }
     for (int try = 0; try < 8; try++) {
@@ -252,7 +267,11 @@ void memctrl_poll_ecc(void)
 
 void memctrl_decode_init(void)
 {
-    slot_layout = LAYOUT_CH_MAJOR;
+    // AM4: SPD addresses go by DIMM first (A1 0x50, B1 0x51, A2 0x52, B2 0x53).
+    slot_layout = (amd_df.client && !amd_df.ddr5) ? LAYOUT_DIMM_MAJOR : LAYOUT_CH_MAJOR;
+    if (amd_df.umc0_b) {
+        slot_layout |= LAYOUT_CH_SWAP;
+    }
     // Two Intel MCs: an MC per board channel on ADL / RPL, halves of DIMMs on ARL.
     // ARL: MC channel 0 is the A sockets, at the second pair of SPD addresses.
     if (intel_mad.valid && intel_mad.layout >= INTEL_MAD_ADL) {
@@ -267,7 +286,7 @@ bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc)
     if (decode_state != DECODE_OK) {
         return false;
     }
-    if (!intel_mad_decode(&intel_mad, pa, loc)) {
+    if (amd_df.status == AMD_DF_OK ? !amd_df_decode(&amd_df, pa, loc) : !intel_mad_decode(&intel_mad, pa, loc)) {
         return false;
     }
     if (loc->dimm == DRAM_DIMM_ANY) {
@@ -283,6 +302,10 @@ bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc)
 const char *memctrl_decode_status(void)
 {
     switch (decode_state) {
+      case DECODE_BAD_MAP:
+        return "unsupported address map";
+      case DECODE_BAD_TOPOLOGY:
+        return "unsupported topology";
       case DECODE_DISABLED:
         return "disabled";
       case DECODE_NO_SPD:
