@@ -853,7 +853,7 @@ extra_header_fields:
 	.long	512				# FileAlignment
 	.word	0				# MajorOperatingSystemVersion
 	.word	0				# MinorOperatingSystemVersion
-	.word	0				# MajorImageVersion
+	.word	1				# MajorImageVersion (>= 1: GRUB 2.12+ uses LoadImage)
 	.word	0				# MinorImageVersion
 	.word	0				# MajorSubsystemVersion
 	.word	0				# MinorSubsystemVersion

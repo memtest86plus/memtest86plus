@@ -164,6 +164,10 @@ The GRUB configuration files contained in the `grub` directory are there for
 use on the test ISO, but also serve as an example of how to boot Memtest86+
 from GRUB.
 
+**Note:** in UEFI mode, GRUB 2.12 and later loads the x86 images as EFI
+applications, so the image must match the firmware (32-bit image on a 32-bit
+UEFI, 64-bit image on a 64-bit UEFI).
+
 ## Secure Boot
 
 Starting with v9.00, the Memtest86+ EFI images are signed with the Memtest86+
