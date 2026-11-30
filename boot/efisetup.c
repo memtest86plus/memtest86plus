@@ -25,6 +25,9 @@
 #define MIN_H_RESOLUTION        640     // as required by our main display
 #define MIN_V_RESOLUTION        400
 
+#define MAX_NATIVE_H_RESOLUTION 1920    // cap for the splash screen native mode
+#define MAX_NATIVE_V_RESOLUTION 1200
+
 //------------------------------------------------------------------------------
 // Private Variables
 //------------------------------------------------------------------------------
@@ -39,6 +42,8 @@ static uint32_t pref_h_resolution;
 static uint32_t pref_v_resolution;
 
 static bool rotate;
+
+static bool splash;
 
 static bool debug;
 
@@ -217,6 +222,11 @@ static void parse_option(const char *option, int option_length)
         return;
     }
 
+    if ((option_length == 8) && (strncmp(option, "nosplash", 8) == 0)) {
+        splash = false;
+        return;
+    }
+
     if ((option_length < 8) || (strncmp(option, "screen.", 7) != 0))
         return;
 
@@ -265,6 +275,7 @@ static void parse_cmd_line(uintptr_t cmd_line_addr, int cmd_line_size)
     pref_h_resolution = UINT32_MAX;
     pref_v_resolution = UINT32_MAX;
     rotate = false;
+    splash = true;
 
     if (cmd_line_addr != 0) {
         const char *cmd_line = (const char *)cmd_line_addr;
@@ -439,6 +450,12 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
 
     bool use_current_mode = (pref_h_resolution == 0) && (pref_v_resolution == 0);
 
+#if defined(SPLASH_SCREEN)
+    bool use_native_mode = splash && !rotate && (pref_h_resolution == UINT32_MAX) && (pref_v_resolution == UINT32_MAX);
+#else
+    bool use_native_mode = false;
+#endif
+
     if (debug) {
         print_string("Requested size : ");
         if ((pref_h_resolution == UINT32_MAX) && (pref_v_resolution == UINT32_MAX)) {
@@ -458,6 +475,10 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
     best_info.h_resolution = UINT32_MAX;
     best_info.v_resolution = UINT32_MAX;
 
+    efi_gop_mode_info_t native_info;
+    uint32_t native_mode = UINT32_MAX;
+    uint32_t native_area = 0;
+
     uint32_t best_mode = UINT32_MAX;
     if (use_current_mode) {
         best_mode = mode->mode;
@@ -469,6 +490,21 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
             status = efi_call_proto(gop, query_mode, mode_num, &info_size, &info);
             if (status != EFI_SUCCESS) {
                 continue;
+            }
+            if (use_native_mode) {
+                bool is_32bpp = (info->pixel_format == PIXEL_RGB_RESERVED_8BIT_PER_COLOR)
+                             || (info->pixel_format == PIXEL_BGR_RESERVED_8BIT_PER_COLOR);
+                bool h_res_ok = (info->h_resolution >= MIN_H_RESOLUTION)
+                             && (info->h_resolution <= MAX_NATIVE_H_RESOLUTION);
+                bool v_res_ok = (info->v_resolution >= MIN_V_RESOLUTION)
+                             && (info->v_resolution <= MAX_NATIVE_V_RESOLUTION);
+                // Prefer the current mode, usually the panel's native resolution.
+                uint32_t area = (mode_num == mode->mode) ? UINT32_MAX : info->h_resolution * info->v_resolution;
+                if (is_32bpp && h_res_ok && v_res_ok && (area > native_area)) {
+                    native_mode = mode_num;
+                    native_area = area;
+                    native_info = *info;
+                }
             }
             if ((info->h_resolution == pref_h_resolution) && (info->v_resolution == pref_v_resolution)) {
                 best_mode = mode_num;
@@ -493,24 +529,23 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
             efi_call_bs(free_pool, info);
         }
     }
+    if (native_mode != UINT32_MAX) {
+        best_mode = native_mode;
+        best_info = native_info;
+        si->capabilities |= LFB_CAPABILITY_MT_NATIVE;
+        if (debug) {
+            print_string("Native mode selected\n");
+        }
+    }
     if (best_mode == UINT32_MAX) {
         print_string("No suitable screen resolution found\n");
         return EFI_NOT_FOUND;
     }
 
-    efi_phys_addr_t  lfb_base = efi_table_attr(mode, frame_buffer_base);
-
     si->orig_video_isVGA = VIDEO_TYPE_EFI;
 
     si->lfb_width  = best_info.h_resolution;
     si->lfb_height = best_info.v_resolution;
-    si->lfb_base   = lfb_base;
-#if (ARCH_BITS == 64)
-    if (lfb_base >> 32) {
-        si->capabilities |= LFB_CAPABILITY_64BIT_BASE;
-        si->ext_lfb_base = lfb_base >> 32;
-    }
-#endif
 
     switch (best_info.pixel_format) {
       case PIXEL_RGB_RESERVED_8BIT_PER_COLOR:
@@ -573,9 +608,6 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
     si->lfb_size = si->lfb_linelength * si->lfb_height;
 
     if (debug) {
-        print_string("FB base   : ");
-        print_hex((uintptr_t)lfb_base);
-        print_string("\n");
         print_string("FB size   : ");
         print_dec(si->lfb_width);
         print_string(" x ");
@@ -596,13 +628,32 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
 
     if (!use_current_mode) {
         status = efi_call_proto(gop, set_mode, best_mode);
+        if (status != EFI_SUCCESS && (si->capabilities & LFB_CAPABILITY_MT_NATIVE)) {
+            // Retry with the default mode selection.
+            si->capabilities &= ~LFB_CAPABILITY_MT_NATIVE;
+            splash = false;
+            return set_screen_info_from_gop(si, handles, handles_size);
+        }
         if (status != EFI_SUCCESS) {
             print_string("Set GOP mode failed\n");
             return status;
         }
     }
 
+    // Read after SetMode, which may move the framebuffer.
+    efi_phys_addr_t  lfb_base = efi_table_attr(mode, frame_buffer_base);
+    si->lfb_base = lfb_base;
+#if (ARCH_BITS == 64)
+    if (lfb_base >> 32) {
+        si->capabilities |= LFB_CAPABILITY_64BIT_BASE;
+        si->ext_lfb_base = lfb_base >> 32;
+    }
+#endif
+
     if (debug) {
+        print_string("FB base   : ");
+        print_hex((uintptr_t)lfb_base);
+        print_string("\n");
         test_frame_buffer(si);
         print_string("Press any key to continue...\n");
         wait_for_key();

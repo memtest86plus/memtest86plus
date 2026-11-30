@@ -15,6 +15,12 @@
 #include "screen.h"
 
 //------------------------------------------------------------------------------
+// Constants
+//------------------------------------------------------------------------------
+
+#define MAX_SCALE_X2    6       // twice the maximum display scale factor
+
+//------------------------------------------------------------------------------
 // Private Types
 //------------------------------------------------------------------------------
 
@@ -66,6 +72,13 @@ static uintptr_t lfb_stride;
 static uint32_t lfb_pallete[16];
 
 static lfb_rotate_t lfb_rotate = LFB_TOP_UP;
+
+static int cell_width  = FONT_WIDTH;
+static int cell_height = FONT_HEIGHT;
+
+// Source font column/row for each pixel of a scaled character cell.
+static uint8_t cell_src_x[FONT_WIDTH  * MAX_SCALE_X2 / 2];
+static uint8_t cell_src_y[FONT_HEIGHT * MAX_SCALE_X2 / 2];
 
 static uint8_t current_attr = WHITE | BLUE << 4;
 
@@ -268,6 +281,15 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
                 font_row <<= 1;
             }
         }
+    } else if (cell_width != FONT_WIDTH) {
+        uint32_t *pixel_row = (uint32_t *)lfb_base + row * cell_height * lfb_stride + col * cell_width;
+        for (int y = 0; y < cell_height; y++) {
+            uint8_t font_row = font_data[ch][cell_src_y[y]];
+            for (int x = 0; x < cell_width; x++) {
+                pixel_row[x] = (font_row << cell_src_x[x]) & 0x80 ? fg_colour : bg_colour;
+            }
+            pixel_row += lfb_stride;
+        }
     } else {
         uint32_t *pixel_row = (uint32_t *)lfb_base + row * FONT_HEIGHT * lfb_stride + col * FONT_WIDTH;
         for (int y = 0; y < FONT_HEIGHT; y++) {
@@ -344,6 +366,23 @@ void screen_init(void)
         lfb_base = map_region(lfb_base, lfb_height * lfb_stride, false);
         set_write_combining(lfb_base, lfb_height * lfb_stride);
 
+        if ((screen_info->capabilities & LFB_CAPABILITY_MT_NATIVE) && lfb_bytes_per_pixel == 4 && !lfb_rotate) {
+            // Scale the display by the largest half-integer factor that fits.
+            int scale_x2 = MAX_SCALE_X2;
+            while (scale_x2 > 2 && (SCREEN_WIDTH  * FONT_WIDTH  * scale_x2 / 2 > lfb_width
+                                 || SCREEN_HEIGHT * FONT_HEIGHT * scale_x2 / 2 > lfb_height)) {
+                scale_x2--;
+            }
+            cell_width  = FONT_WIDTH  * scale_x2 / 2;
+            cell_height = FONT_HEIGHT * scale_x2 / 2;
+            for (int x = 0; x < cell_width; x++) {
+                cell_src_x[x] = x * FONT_WIDTH / cell_width;
+            }
+            for (int y = 0; y < cell_height; y++) {
+                cell_src_y[y] = y * FONT_HEIGHT / cell_height;
+            }
+        }
+
         // Blank the whole framebuffer.
         int pixels_per_word = sizeof(uint32_t) / lfb_bytes_per_pixel;
         uint32_t *line = (uint32_t *)lfb_base;
@@ -364,11 +403,11 @@ void screen_init(void)
                 lfb_base += (excess_height / 2) * lfb_stride;
             }
         } else {
-            int excess_width = lfb_width - (SCREEN_WIDTH * FONT_WIDTH);
+            int excess_width = lfb_width - (SCREEN_WIDTH * cell_width);
             if (excess_width > 0) {
                 lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
             }
-            int excess_height = lfb_height - (SCREEN_HEIGHT * FONT_HEIGHT);
+            int excess_height = lfb_height - (SCREEN_HEIGHT * cell_height);
             if (excess_height > 0) {
                 lfb_base += (excess_height / 2) * lfb_stride;
             }
