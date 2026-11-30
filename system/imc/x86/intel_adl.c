@@ -33,6 +33,60 @@
 #define ADL_MMR_MC_BIOS_REG     0x5E04
 #define ADL_MMR_BLCK_REG        0x5F60
 
+#define ADL_MMR_MAD_INTER       0xD800
+#define ADL_MMR_MAD_INTRA_CH0   0xD804
+#define ADL_MMR_MAD_INTRA_CH1   0xD808
+#define ADL_MMR_MAD_CHAN0       0xD80C
+#define ADL_MMR_MAD_CHAN1       0xD810
+#define ADL_MMR_CHANNEL_HASH    0xD824
+#define ADL_MMR_CHANNEL_EHASH   0xD828
+#define ADL_MMR_MAD_MC_HASH     0xD9B8
+#define ADL_MMR_MS_HASH         0x7268
+
+#define ADL_PCI_TOM             0xA0
+#define ADL_PCI_TOUUD           0xA8
+#define ADL_PCI_TOLUD           0xBC
+
+static uint32_t mch_read32(uintptr_t addr)
+{
+    return *(volatile uint32_t *)addr;
+}
+
+static uint64_t pci_read64(int reg)
+{
+    return pci_config_read32(0, 0, 0, reg) | (uint64_t)pci_config_read32(0, 0, 0, reg + 4) << 32;
+}
+
+// DIMM decoder registers (655259, MS_HASH: 767626; ARL: Linux igen6).
+void get_mad_intel_adl(uintptr_t mchbar_addr, intel_mad_layout_t layout)
+{
+    intel_mad.layout = layout;
+    if (layout == INTEL_MAD_ADL) {
+        intel_mad.ms_hash = mch_read32(mchbar_addr + ADL_MMR_MS_HASH);
+    }
+    for (int mc = 0; mc < 2; mc++) {
+        uintptr_t base = mchbar_addr + mc * ADL_MMR_MC1_OFFSET;
+        intel_mc_snap_t *regs = &intel_mad.mc[mc];
+
+        // An absent MC reads all ones: left empty.
+        if (mch_read32(base + ADL_MMR_MAD_CHAN0) == 0xFFFFFFFF) {
+            continue;
+        }
+        regs->mad_inter    = mch_read32(base + ADL_MMR_MAD_INTER);
+        regs->mad_intra[0] = mch_read32(base + ADL_MMR_MAD_INTRA_CH0);
+        regs->mad_intra[1] = mch_read32(base + ADL_MMR_MAD_INTRA_CH1);
+        regs->mad_dimm[0]  = mch_read32(base + ADL_MMR_MAD_CHAN0);
+        regs->mad_dimm[1]  = mch_read32(base + ADL_MMR_MAD_CHAN1);
+        regs->ch_hash      = mch_read32(base + ADL_MMR_CHANNEL_HASH);
+        regs->ch_ehash     = mch_read32(base + ADL_MMR_CHANNEL_EHASH);
+        regs->mc_hash      = mch_read32(base + ADL_MMR_MAD_MC_HASH);
+    }
+    intel_mad.tom    = pci_read64(ADL_PCI_TOM);
+    intel_mad.touud  = pci_read64(ADL_PCI_TOUUD);
+    intel_mad.tolud  = pci_config_read32(0, 0, 0, ADL_PCI_TOLUD);
+    intel_mad.valid  = intel_mad_view(&intel_mad, &imc_view);
+}
+
 void get_imc_config_intel_adl(void)
 {
     uint64_t mmio_reg;
@@ -57,6 +111,8 @@ void get_imc_config_intel_adl(void)
 #endif
 
     uintptr_t mchbar_addr = map_region(mmio_reg, ADL_MMR_WINDOW_RANGE, false);
+
+    get_mad_intel_adl(mchbar_addr, INTEL_MAD_ADL);
 
     // Get channel configuration & IMC width
     cha = *(uintptr_t*)(mchbar_addr + ADL_MMR_CH0_DIMM_REG);
