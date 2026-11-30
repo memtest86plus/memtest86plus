@@ -342,6 +342,7 @@ void screen_init(void)
 
         // The above clipping should guarantee the mapping never fails.
         lfb_base = map_region(lfb_base, lfb_height * lfb_stride, false);
+        set_write_combining(lfb_base, lfb_height * lfb_stride);
 
         // Blank the whole framebuffer.
         int pixels_per_word = sizeof(uint32_t) / lfb_bytes_per_pixel;
