@@ -8,6 +8,7 @@
 #include "bootparams.h"
 
 #include "font.h"
+#include "font_scale.h"
 #include "vmem.h"
 
 #include "string.h"
@@ -78,9 +79,9 @@ static screen_fb_t native_fb;
 static int cell_width  = FONT_WIDTH;
 static int cell_height = FONT_HEIGHT;
 
-// Source font column/row for each pixel of a scaled character cell.
-static uint8_t cell_src_x[FONT_WIDTH  * MAX_SCALE_X2 / 2];
-static uint8_t cell_src_y[FONT_HEIGHT * MAX_SCALE_X2 / 2];
+#if defined(SPLASH_SCREEN)
+static font_scale_t cell_scale;
+#endif
 
 static uint8_t current_attr = WHITE | BLUE << 4;
 
@@ -262,6 +263,45 @@ static void lfb24_put_char(int row, int col, uint8_t ch, uint8_t attr)
     }
 }
 
+#if defined(SPLASH_SCREEN)
+// Mixes the foreground and background colours of a partly covered pixel (native mode has 8 bits per colour).
+static uint32_t blend_colours(uint8_t attr, int coverage)
+{
+    const rgb_value_t *fg = &vga_pallete[attr % 16];
+    const rgb_value_t *bg = &vga_pallete[attr / 16];
+    int rest = FONT_FULL_COVERAGE - coverage;
+    return (uint32_t)((fg->r * coverage + bg->r * rest) / FONT_FULL_COVERAGE) << native_fb.red_pos
+         | (uint32_t)((fg->g * coverage + bg->g * rest) / FONT_FULL_COVERAGE) << native_fb.green_pos
+         | (uint32_t)((fg->b * coverage + bg->b * rest) / FONT_FULL_COVERAGE) << native_fb.blue_pos;
+}
+
+// Enlarged characters: rows without a slope are enlarged as they are.
+static void lfb32_put_scaled_char(int row, int col, uint8_t ch, uint8_t attr)
+{
+    uint32_t fg_colour = lfb_pallete[attr % 16];
+    uint32_t bg_colour = lfb_pallete[attr / 16];
+
+    uint32_t *pixel_row = (uint32_t *)lfb_base + row * cell_height * lfb_stride + col * cell_width;
+    for (int y = 0; y < cell_height; y++) {
+        uint8_t  font_row = font_data[ch][cell_scale.font_y[y]];
+        uint32_t steps    = font_row_steps(ch, cell_scale.font_y[y]);
+        if (steps == 0) {
+            for (int x = 0; x < cell_width; x++) {
+                pixel_row[x] = (font_row << cell_scale.font_x[x]) & 0x80 ? fg_colour : bg_colour;
+            }
+        } else {
+            for (int x = 0; x < cell_width; x++) {
+                int coverage = font_scale_coverage(&cell_scale, font_row, steps, x, y);
+                pixel_row[x] = (coverage == 0)                  ? bg_colour
+                             : (coverage == FONT_FULL_COVERAGE) ? fg_colour
+                             : blend_colours(attr, coverage);
+            }
+        }
+        pixel_row += lfb_stride;
+    }
+}
+#endif
+
 static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
     if (shadow_buffer[row][col].ch   == ch &&
@@ -270,6 +310,13 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
 
     shadow_buffer[row][col].ch   = ch;
     shadow_buffer[row][col].attr = attr;
+
+#if defined(SPLASH_SCREEN)
+    if (cell_width != FONT_WIDTH) {
+        lfb32_put_scaled_char(row, col, ch, attr);
+        return;
+    }
+#endif
 
     uint32_t fg_colour = lfb_pallete[attr % 16];
     uint32_t bg_colour = lfb_pallete[attr / 16];
@@ -282,15 +329,6 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
                 *pixel = font_row & 0x80 ? fg_colour : bg_colour;
                 font_row <<= 1;
             }
-        }
-    } else if (cell_width != FONT_WIDTH) {
-        uint32_t *pixel_row = (uint32_t *)lfb_base + row * cell_height * lfb_stride + col * cell_width;
-        for (int y = 0; y < cell_height; y++) {
-            uint8_t font_row = font_data[ch][cell_src_y[y]];
-            for (int x = 0; x < cell_width; x++) {
-                pixel_row[x] = (font_row << cell_src_x[x]) & 0x80 ? fg_colour : bg_colour;
-            }
-            pixel_row += lfb_stride;
         }
     } else {
         uint32_t *pixel_row = (uint32_t *)lfb_base + row * FONT_HEIGHT * lfb_stride + col * FONT_WIDTH;
@@ -395,12 +433,9 @@ void screen_init(void)
             }
             cell_width  = FONT_WIDTH  * scale_x2 / 2;
             cell_height = FONT_HEIGHT * scale_x2 / 2;
-            for (int x = 0; x < cell_width; x++) {
-                cell_src_x[x] = x * FONT_WIDTH / cell_width;
-            }
-            for (int y = 0; y < cell_height; y++) {
-                cell_src_y[y] = y * FONT_HEIGHT / cell_height;
-            }
+#if defined(SPLASH_SCREEN)
+            font_scale_init(&cell_scale, cell_width, cell_height);
+#endif
         }
 
         // Blank the whole framebuffer.
