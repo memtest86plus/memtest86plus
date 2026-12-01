@@ -21,6 +21,11 @@ void hwctrl_init(void);
 void reboot(void);
 
 /**
+ * Reboots the machine without any network or subsystem cleanup.
+ */
+void reboot_now(void);
+
+/**
  * Turns off the floppy motor.
  */
 void floppy_off();

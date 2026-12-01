@@ -232,5 +232,5 @@ void interrupt(struct system_context *system_context)
     prints(ROW_FOOTER, 0, "Press any key to reboot...");
 
     while (get_key_raw() == 0) { }
-    reboot();
+    reboot_now();
 }

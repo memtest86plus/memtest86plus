@@ -36,6 +36,11 @@ void hwctrl_init(void)
 
 void reboot(void)
 {
+    reboot_now();
+}
+
+void reboot_now(void)
+{
     if (efi_rs_table != NULL) {
         efi_rs_table->reset_system(EFI_RESET_COLD, 0, 0);
         usleep(1000000);

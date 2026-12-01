@@ -46,6 +46,11 @@ void hwctrl_init(void)
 
 void reboot(void)
 {
+    reboot_now();
+}
+
+void reboot_now(void)
+{
     // Prefer PSCI. This only returns if PSCI is unavailable.
     psci_system_reset();
 

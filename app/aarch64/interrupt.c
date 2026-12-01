@@ -128,5 +128,5 @@ void interrupt(struct trap_regs *trap_regs)
     prints(ROW_FOOTER, 0, "Press any key to reboot...");
 
     while (get_key_raw() == 0) { }
-    reboot();
+    reboot_now();
 }

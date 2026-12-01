@@ -57,6 +57,11 @@ void hwctrl_init(void)
 void reboot(void)
 {
     net_shutdown();
+    reboot_now();
+}
+
+void reboot_now(void)
+{
     // Use cf9 method as first try
     uint8_t cf9 = inb(0xcf9) & ~6;
     outb(cf9|2, 0xcf9); // Request hard reset
