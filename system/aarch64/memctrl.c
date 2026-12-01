@@ -54,3 +54,11 @@ const char *memctrl_decode_status(void)
 {
     return "unsupported platform";
 }
+
+#ifdef DIMM_DIAG
+void memctrl_diag_page(int page)
+{
+    (void)page;
+    prints(2, 0, "No DIMM decoder on this architecture.");
+}
+#endif

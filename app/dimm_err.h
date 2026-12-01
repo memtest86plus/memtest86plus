@@ -42,4 +42,9 @@ uint64_t dimm_err_slot_suspect(int slot);
  */
 uint64_t dimm_err_ambiguous(void);
 
+#ifdef DIMM_DIAG
+/* Prints diagnostics page 3 (error counters and last decodes) from screen row 2. */
+void dimm_err_diag_page(void);
+#endif
+
 #endif // DIMM_ERR_H

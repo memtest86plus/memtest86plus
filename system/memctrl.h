@@ -12,6 +12,9 @@
  * Copyright (C) 2004-2023 Sam Demeulemeester.
  */
 
+/* Uncomment to build the DIMM decoder diagnostics pages (F3 key, x86 only). */
+// #define DIMM_DIAG
+
 typedef struct __attribute__((packed)) imc_infos {
     char        *type;
     uint16_t    family;
@@ -87,5 +90,10 @@ bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc);
  * Returns a short decoder status, e.g. "on" or "IMC/SPD mismatch".
  */
 const char *memctrl_decode_status(void);
+
+#ifdef DIMM_DIAG
+/* Prints diagnostics page 1 (status, slots) or 2 (registers) from screen row 2. */
+void memctrl_diag_page(int page);
+#endif
 
 #endif // MEMCTRL_H
