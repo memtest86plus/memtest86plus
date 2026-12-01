@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "font.h"
+#include "font_scale.h"
 #include "screen.h"
 
 #include "gfx.h"
@@ -33,6 +34,8 @@ typedef struct {
 static screen_fb_t fb;
 
 static uint8_t image_row[2][MAX_IMAGE_WIDTH];
+
+static font_scale_t text_scale;
 
 //------------------------------------------------------------------------------
 // Private Functions
@@ -118,13 +121,29 @@ void gfx_fill_rect(int x, int y, int width, int height, uint32_t colour)
 
 void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str)
 {
+    if (scale > FONT_MAX_SCALE) scale = FONT_MAX_SCALE;
+
+    int width  = FONT_WIDTH  * scale;
+    int height = FONT_HEIGHT * scale;
+    font_scale_init(&text_scale, width, height);
+
     uint32_t pixel = pack(colour);
-    for (; *str != '\0'; str++, x += FONT_WIDTH * scale) {
-        for (int py = 0; py < FONT_HEIGHT * scale; py++) {
-            uint8_t font_row = font_data[(uint8_t)*str][py / scale];
-            for (int px = 0; px < FONT_WIDTH * scale; px++) {
-                if ((font_row << (px / scale)) & 0x80) {
+    for (; *str != '\0'; str++, x += width) {
+        uint8_t ch = *str;
+        for (int py = 0; py < height; py++) {
+            uint8_t  font_row = font_data[ch][text_scale.font_y[py]];
+            uint32_t steps    = font_row_steps(ch, text_scale.font_y[py]);
+            for (int px = 0; px < width; px++) {
+                int coverage = font_scale_coverage(&text_scale, font_row, steps, px, py);
+                if (coverage == FONT_FULL_COVERAGE) {
                     put_pixel(x + px, y + py, pixel);
+                } else if (coverage != 0) {
+                    // Text is only drawn on black: a partly covered pixel is a darker shade.
+                    uint32_t shade = 0;
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        shade |= (((colour >> shift) & 0xff) * coverage / FONT_FULL_COVERAGE) << shift;
+                    }
+                    put_pixel(x + px, y + py, pack(shade));
                 }
             }
         }

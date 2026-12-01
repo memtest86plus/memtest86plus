@@ -33,6 +33,7 @@ SYS_OBJS = system/acpi.o \
            system/ehci.o \
            system/fat32.o \
            system/font.o \
+           system/font_scale.o \
            system/gfx.o \
            system/heap.o \
            system/hwquirks.o \

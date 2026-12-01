@@ -40,8 +40,8 @@ void gfx_init(const screen_fb_t *fb);
 void gfx_fill_rect(int x, int y, int width, int height, uint32_t colour);
 
 /**
- * Draws the string's foreground pixels at (x,y) (top left),
- * using the 8x16 font enlarged by an integer scale factor.
+ * Draws the string at (x,y) (top left) on a black background, using the
+ * 8x16 font enlarged by an integer scale factor. Not reentrant.
  */
 void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str);
 
