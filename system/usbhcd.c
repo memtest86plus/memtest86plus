@@ -910,6 +910,7 @@ bool wait_until_set(const volatile uint32_t *reg, uint32_t bit_mask, int max_tim
     return true;
 }
 
+VARARGS_NO_FP
 void print_usb_info(const char *fmt, ...)
 {
     // During a runtime rescan the test display is live and must not be disturbed.

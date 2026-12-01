@@ -15,6 +15,20 @@
 #include <stdint.h>
 
 /**
+ * Marks a variadic function that takes no floating point arguments, to limit
+ * the stack usage of the APs. On x86-64, a variadic function saves XMM0-7 on
+ * entry in case they hold arguments: 128 bytes of stack. The print functions
+ * are on the deepest call paths (a test reporting an error), which have to
+ * fit in an AP stack of AP_STACK_SIZE bytes. Not saving these registers is
+ * safe as long as the formatter has no floating point conversion.
+ */
+#if defined(__x86_64__)
+#define VARARGS_NO_FP   __attribute__((target("general-regs-only")))
+#else
+#define VARARGS_NO_FP
+#endif
+
+/**
  * Prints a single character on screen at location (row,col) and returns col+1.
  */
 int printc(int row, int col, char c);

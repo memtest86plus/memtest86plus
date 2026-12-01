@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "cpuinfo.h"
+#include "cpulocal.h"
 #include "font.h"
 #include "gfx.h"
 #include "memctrl.h"
@@ -724,7 +725,8 @@ bool result_page_shown(void)
 void result_page_refresh(void)
 {
     if (shown && (error_count != drawn_errors || pass_num != drawn_pass)) {
-        draw();
+        // The timed refresh may run on an AP: keep draw() off its small stack slot.
+        call_on_ui_stack(draw);
     }
 }
 
