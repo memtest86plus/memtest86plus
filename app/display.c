@@ -995,6 +995,7 @@ void do_tick(int my_cpu)
     }
 }
 
+VARARGS_NO_FP
 void do_trace(int my_cpu, const char *fmt, ...)
 {
     va_list args;

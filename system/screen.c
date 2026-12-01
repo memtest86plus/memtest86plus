@@ -275,7 +275,9 @@ static uint32_t blend_colours(uint8_t attr, int coverage)
          | (uint32_t)((fg->b * coverage + bg->b * rest) / FONT_FULL_COVERAGE) << native_fb.blue_pos;
 }
 
-// Enlarged characters: rows without a slope are enlarged as they are.
+// Enlarged characters: rows without a slope are enlarged as they are. Kept out
+// of line and reached by a tail call, which uses less stack than when inlined.
+__attribute__((noinline))
 static void lfb32_put_scaled_char(int row, int col, uint8_t ch, uint8_t attr)
 {
     uint32_t fg_colour = lfb_pallete[attr % 16];
