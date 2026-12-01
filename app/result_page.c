@@ -78,6 +78,7 @@ static bool         shown = false;
 static screen_fb_t  fb;
 
 static uint64_t     drawn_errors;
+static uint64_t     drawn_cecc;
 static int          drawn_pass;
 
 static slot_t       slots[MAX_SLOTS];
@@ -548,6 +549,7 @@ static void draw(void)
     int len;
 
     drawn_errors = error_count;
+    drawn_cecc   = error_count_cecc;
     drawn_pass   = pass_num;
 
     build_model();
@@ -579,6 +581,12 @@ static void draw(void)
 
     len = append_str(text, append_uint(text, 0, pass_num, 1), (pass_num == 1) ? " pass" : " passes");
     len = append_count(text, append_str(text, len, " \xfa "), error_count, " error");
+    // Corrected ECC errors don't change the verdict: their count is drawn in amber.
+    int ecc_start = len, ecc_end = len;
+    if (drawn_cecc > 0) {
+        ecc_start = append_str(text, len, " \xfa ");
+        ecc_end = len = append_count(text, ecc_start, drawn_cecc, " corrected ECC error");
+    }
     if (clks_per_msec > 0) {
         int secs = (get_tsc() - run_start_time) / (1000 * (uint64_t)clks_per_msec);
         len = append_uint(text, append_str(text, len, " \xfa "), secs / 3600, 1);
@@ -600,6 +608,15 @@ static void draw(void)
         len = append_uint(text, len, freq, 1);
     }
     draw_text(cx, y, fb.width, scale, TEXT_GREY, text, false);
+    if (ecc_end > ecc_start) {
+        // Same line with the rest blanked: the count lands on its grey copy.
+        for (int i = 0; i < len; i++) {
+            if (i < ecc_start || i >= ecc_end) {
+                text[i] = ' ';
+            }
+        }
+        draw_text(cx, y, fb.width, scale, TEXT_SUSPECT, text, false);
+    }
     y += line + line / 2;
 
     len = 0;
@@ -724,7 +741,7 @@ bool result_page_shown(void)
 
 void result_page_refresh(void)
 {
-    if (shown && (error_count != drawn_errors || pass_num != drawn_pass)) {
+    if (shown && (error_count != drawn_errors || error_count_cecc != drawn_cecc || pass_num != drawn_pass)) {
         // The timed refresh may run on an AP: keep draw() off its small stack slot.
         call_on_ui_stack(draw);
     }
