@@ -117,6 +117,7 @@ typedef struct {
 } amd_umc_snap_t;
 
 typedef struct {
+    uint32_t        rev_reg;                // D18F0x40 as read
     uint8_t         status;                 // amd_df_status_t
     uint8_t         rev;                    // amd_df_rev_t
     bool            client;                 // AM4 / AM5: one node, known SPD layout

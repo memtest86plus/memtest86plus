@@ -139,6 +139,7 @@ static void get_df_snapshot(void)
 
     // D18F0x40 revision reads zero before DF4: tell DF2/3/3.5 by the ID masks.
     uint32_t reg = df_read(AMD_DF_BROADCAST, 0, 0x40);
+    amd_df.rev_reg = reg;
     uint32_t major = (reg >> 24) & 0xF;
     uint32_t minor = (reg >> 16) & 0xFF;
     if (major == 0) {
