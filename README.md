@@ -328,11 +328,12 @@ When booted in legacy mode, Memtest86+ will use the screen resolution that
 has been set by the BIOS or by the intermediate bootloader. When booted in
 UEFI mode, Memtest86+ will normally select the smallest available screen
 resolution that encompasses its 640x400 pixel display. On x86-64, it instead
-selects the largest available resolution (up to 1920x1200), shows the splash
-screen and scales the display to fit the screen. Some BIOSs return incorrect
-information about the available display modes, so you can override this by
-adding the "screen.mode=" option on the boot command line (or use the
-smallest resolution with "nosplash").
+keeps the current resolution (normally the native one of the screen) if it is
+no larger than 1920x1200, else selects the largest available resolution within
+that limit, shows the splash screen and scales the display to fit the screen.
+Some BIOSs return incorrect information about the available display modes, so
+you can override this by adding the "screen.mode=" option on the boot command
+line (or use the smallest resolution with "nosplash").
 
 Note that when using display rotation, the specified screen resolution is
 for the unrotated display.
@@ -537,12 +538,15 @@ a key press, and can be shown at any time with the F2 key.
     in amber, as suspects
   * the other modules are drawn in green, and empty slots as an outline
 
+Corrected ECC errors do not change the PASS/FAIL verdict: their count is
+shown in amber on the summary line.
+
 Errors are attributed to a module when a single module is installed, or when
 the memory controller configuration can be decoded and matches the SPD data
 of the modules. This is currently the case on:
 
-  * Intel 6th to 11th generation Core desktop processors, with DDR3 or DDR4
-    modules
+  * Intel 6th to 14th generation Core desktop processors, with DDR3, DDR4 or
+    DDR5 modules
   * Intel Core Ultra 200S desktop processors (Arrow Lake), with DDR5 modules;
     with two modules in a memory channel, errors are narrowed to that pair
   * AMD Ryzen processors on AM4 and AM5 motherboards (Zen to Zen 5, except
