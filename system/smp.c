@@ -1250,6 +1250,47 @@ static void find_cpus_in_fdt(void)
     }
 }
 
+// The device tree also takes the place of the SRAT: it says which chip each
+// CPU and each region of memory belongs to. We use the chips as the proximity
+// domains. Returns 1 on success, 0 if the information is absent or invalid,
+// -1 if there is too much of it.
+static int find_numa_nodes_in_fdt(void)
+{
+    if (!fdt_platform.has_chip_ids || fdt_platform.num_memory_regions == 0) {
+        return 0;
+    }
+
+    for (int i = 0; i < fdt_platform.num_memory_regions; i++) {
+        const fdt_memory_region_t *region = &fdt_platform.memory_region[i];
+
+        int domain_idx = find_or_add_proximity_domain(region->chip_id);
+        if (domain_idx < 0 || num_memory_affinity_ranges >= (int)(ARRAY_SIZE(memory_affinity_ranges))) {
+            return -1;
+        }
+        memory_affinity_ranges[num_memory_affinity_ranges].proximity_domain_idx = domain_idx;
+        memory_affinity_ranges[num_memory_affinity_ranges].start = region->start;
+        memory_affinity_ranges[num_memory_affinity_ranges].end   = region->end;
+        num_memory_affinity_ranges++;
+    }
+
+    for (int cpu_num = 0; cpu_num < num_available_cpus; cpu_num++) {
+        for (int i = 0; i < fdt_platform.num_cpus; i++) {
+            if (fdt_platform.cpu_hw_id[i] == cpu_num_to_apic_id[cpu_num]) {
+                // A chip with CPUs but no memory is kept, so its CPUs get parked.
+                int domain_idx = find_or_add_proximity_domain(fdt_platform.cpu_chip_id[i]);
+                if (domain_idx < 0) {
+                    return -1;
+                }
+                cpu_num_to_domain_assigned[cpu_num] = true;
+                cpu_num_to_proximity_domain_idx[cpu_num] = (uint32_t)domain_idx;
+                break;
+            }
+        }
+    }
+
+    return 1;
+}
+
 static bool start_cpu(int cpu_num)
 {
     // The firmware starts the AP at startup64 in big-endian real mode with
@@ -1417,6 +1458,11 @@ void smp_init(bool smp_enable)
 #if VMEM_MAX_CONTEXTS > 1
     if (smp_enable) {
         int srat_status = find_numa_nodes_in_srat();
+#if defined(__powerpc64__)
+        if (srat_status == 0) {
+            srat_status = find_numa_nodes_in_fdt();
+        }
+#endif
         if (srat_status > 0) {
             check_if_needs_to_map();
             // Ambiguous ownership disables NUMA.
