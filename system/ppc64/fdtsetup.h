@@ -9,9 +9,24 @@
  * This takes the place of the EFI set-up code used on other architectures.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "boot.h"
+
+/**
+ * The maximum number of memory regions we record the location of.
+ */
+#define FDT_MAX_MEMORY_REGIONS  64
+
+/**
+ * A region of RAM, and the chip (NUMA node) it is attached to.
+ */
+typedef struct {
+    uint64_t    start;
+    uint64_t    end;
+    uint32_t    chip_id;
+} fdt_memory_region_t;
 
 /**
  * Platform information collected from the device tree by fdt_setup().
@@ -25,6 +40,10 @@ typedef struct {
     int         l1_cache_kb;                // cache sizes (0 if unknown)
     int         l2_cache_kb;
     int         l3_cache_kb;
+    bool        has_chip_ids;               // the chip of every CPU and memory region is known
+    uint32_t    cpu_chip_id[MAX_APS + 1];   // chip of each thread, in the same order as cpu_hw_id
+    int         num_memory_regions;
+    fdt_memory_region_t memory_region[FDT_MAX_MEMORY_REGIONS];
 } fdt_platform_t;
 
 extern fdt_platform_t fdt_platform;

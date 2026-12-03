@@ -72,6 +72,8 @@ typedef struct {
     uint64_t        clock_hz;
     uint32_t        d_cache_size;
     uint32_t        cache_level;
+    bool            has_chip_id;
+    uint32_t        chip_id;
 } node_info_t;
 
 //------------------------------------------------------------------------------
@@ -189,7 +191,35 @@ static void add_cpu(const node_info_t *node)
         if (fdt_platform.num_cpus > MAX_APS) {
             break;
         }
+        fdt_platform.cpu_chip_id[fdt_platform.num_cpus] = node->chip_id;
         fdt_platform.cpu_hw_id[fdt_platform.num_cpus++] = fdt_read32(node->servers + 4 * i);
+    }
+    if (num_threads > 0 && !node->has_chip_id) {
+        fdt_platform.has_chip_ids = false;
+    }
+}
+
+// Records which chip the memory described by a memory node is attached to.
+static void add_memory_regions(const node_info_t *node, int address_cells, int size_cells)
+{
+    if (node->reg == NULL || address_cells < 1 || size_cells < 1) {
+        return;
+    }
+    uint32_t entry_size = 4 * (address_cells + size_cells);
+    for (uint32_t offset = 0; offset + entry_size <= node->reg_size; offset += entry_size) {
+        uint64_t addr = fdt_read_cells(node->reg + offset, address_cells);
+        uint64_t size = fdt_read_cells(node->reg + offset + 4 * address_cells, size_cells);
+        if (size == 0) {
+            continue;
+        }
+        if (!node->has_chip_id || fdt_platform.num_memory_regions == FDT_MAX_MEMORY_REGIONS) {
+            fdt_platform.has_chip_ids = false;
+            return;
+        }
+        fdt_memory_region_t *region = &fdt_platform.memory_region[fdt_platform.num_memory_regions++];
+        region->start   = addr;
+        region->end     = addr + size;
+        region->chip_id = node->chip_id;
     }
 }
 
@@ -253,6 +283,9 @@ static void handle_property(const fdt_walk_t *walk, int depth, node_info_t node[
         this->address_cells = fdt_read32(walk->data);
     } else if (str_equal(name, "#size-cells") && walk->size == 4) {
         this->size_cells = fdt_read32(walk->data);
+    } else if (str_equal(name, "ibm,chip-id") && walk->size == 4) {
+        this->has_chip_id = true;
+        this->chip_id     = fdt_read32(walk->data);
     }
 
     if (depth == DEPTH_ROOT) {
@@ -302,6 +335,7 @@ static void handle_end_node(int depth, const node_info_t node[])
     if (depth == DEPTH_CHILD) {
         if (str_equal(this->device_type, "memory")) {
             add_ranges(this->reg, this->reg_size, node[DEPTH_ROOT].address_cells, node[DEPTH_ROOT].size_cells, false);
+            add_memory_regions(this, node[DEPTH_ROOT].address_cells, node[DEPTH_ROOT].size_cells);
         }
     } else if (depth == DEPTH_GRANDCHILD) {
         const node_info_t *parent = &node[DEPTH_CHILD];
@@ -363,8 +397,11 @@ static void put_boot_cpu_first(void)
 
     for (int i = 0; i < fdt_platform.num_cpus; i++) {
         if (fdt_platform.cpu_hw_id[i] == boot_hw_id) {
-            fdt_platform.cpu_hw_id[i] = fdt_platform.cpu_hw_id[0];
-            fdt_platform.cpu_hw_id[0] = boot_hw_id;
+            uint32_t boot_chip_id = fdt_platform.cpu_chip_id[i];
+            fdt_platform.cpu_hw_id[i]   = fdt_platform.cpu_hw_id[0];
+            fdt_platform.cpu_chip_id[i] = fdt_platform.cpu_chip_id[0];
+            fdt_platform.cpu_hw_id[0]   = boot_hw_id;
+            fdt_platform.cpu_chip_id[0] = boot_chip_id;
             return;
         }
     }
@@ -372,6 +409,7 @@ static void put_boot_cpu_first(void)
     // The boot CPU isn't listed. We can't trust the list, so only use this CPU.
     fdt_platform.cpu_hw_id[0] = boot_hw_id;
     fdt_platform.num_cpus = 1;
+    fdt_platform.has_chip_ids = false;
 }
 
 static void add_e820_entry(uint64_t start, uint64_t end)
@@ -433,6 +471,7 @@ void fdt_setup(uintptr_t fdt_addr)
         for (int i = 0; fdt_reserved_range(fdt, i, &addr, &size); i++) {
             add_reserved_range(addr, size);
         }
+        fdt_platform.has_chip_ids = true;
         parse_device_tree(fdt, &opal_base, &opal_entry);
     }
 
