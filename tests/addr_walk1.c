@@ -14,6 +14,8 @@
 
 #include <stdint.h>
 
+#include "cache.h"
+
 #include "display.h"
 #include "error.h"
 #include "test.h"
@@ -75,7 +77,10 @@ int test_addr_walk1(int my_cpu)
 
                     testword_t actual = read_word(p1);
                     if (unlikely(actual != expect)) {
+                        // Error reporting takes spinlocks, so it needs the caches.
+                        cache_on();
                         addr_error(p1, p2, expect, actual);
+                        cache_off();
                         write_word(p1, expect);  // recover from error
                     }
                 } while (mask2);
@@ -85,7 +90,10 @@ int test_addr_walk1(int my_cpu)
 
         invert = ~invert;
 
+        // Atomics can hang when caches are off.
+        cache_on();
         do_tick(my_cpu);
+        cache_off();
         BAILOUT;
     }
 
