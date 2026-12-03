@@ -232,7 +232,8 @@ esp.img: mt86plus
 	mcopy -s -i esp.img iso/EFI ::
 
 memtest.iso: esp.img
-	xorrisofs -pad -R -J -volid MT86PLUS_64_EFI_ONLY -no-emul-boot -graft-points \
+	xorrisofs -pad -R -J -volid MT86PLUS_64_EFI_ONLY -graft-points -hide-rr-moved \
+		  --efi-boot --interval:appended_partition_2:all:: \
 		  -append_partition 2 0xef ./esp.img \
 		  -o ./memtest.iso /EFI=./iso/EFI
 
@@ -274,8 +275,8 @@ grub-esp.img: mt86plus grub-bootaa64.efi ../../grub/${GRUB_CFG}-efi.cfg
 grub-memtest.iso: mt86plus  grub-esp.img
 	@mkdir -p grub-iso/boot/grub/fonts
 	cp $(GRUB_FONT_DIR)/unicode.pf2 grub-iso/boot/grub/fonts/
-	xorrisofs -pad -R -J -volid MT86PLUS_64_EFI_ONLY  -no-emul-boot -graft-points \
-		  -boot-load-size 4 -boot-info-table --grub2-boot-info \
+	xorrisofs -pad -R -J -volid MT86PLUS_64_EFI_ONLY -graft-points -hide-rr-moved \
+		  --efi-boot --interval:appended_partition_2:all:: \
 		  -append_partition 2 0xef ./grub-esp.img \
 		  -o ./grub-memtest.iso /EFI=./grub-iso/EFI
 
