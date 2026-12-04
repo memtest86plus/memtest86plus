@@ -857,11 +857,18 @@ Tested and working:
     on the QEMU `bochs-display` device
   * USB keyboards on XHCI controllers (and on EHCI and OHCI controllers in
     QEMU)
+  * Memory module (SPD) information, on machines whose firmware puts the
+    modules' SPD data in the device tree
+  * The CPU temperature (the hottest core), and the memory bandwidth
+    measurement
+  * NUMA-aware testing, using the chips the device tree says the CPUs and
+    memory belong to (in QEMU only: see below)
 
 Not tested yet:
 
-  * Machines other than the Blackbird, including ones with more than one CPU
-    socket, and POWER10 CPUs
+  * Machines other than the Blackbird, and POWER10 CPUs
+  * Real machines with more than one CPU socket. NUMA-aware testing has only
+    been run in QEMU
 
 Not supported yet, or known limitations:
 
@@ -869,8 +876,7 @@ Not supported yet, or known limitations:
     only the firmware console is available
   * There is no display on add-in graphics cards
   * The first 64KB of memory (which holds the exception vectors) is not tested
-  * No memory module (SPD), ECC or temperature information, no memory
-    bandwidth measurement, and no NUMA-aware testing
+  * No ECC error reporting, and no memory module temperatures
   * Test 5 uses scalar code only (no VSX kernel)
   * Guests of a hypervisor (pseries / PowerVM / KVM) are not supported
 
