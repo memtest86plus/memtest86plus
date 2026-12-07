@@ -3327,7 +3327,11 @@ struct tg3 {
 	u16				subsystem_device;
 	int				link_up;
 	uint64_t			link_poll_deadline;
+	uint64_t			link_retry_deadline;
 };
+
+/* memtest86+: rate-limit PHY bring-up retries while the link is down. */
+#define TG3_LINK_RETRY_MS		10000
 
 #define TG3_TX_RING_SIZE		512
 #define TG3_DEF_TX_RING_PENDING		(TG3_TX_RING_SIZE - 1)

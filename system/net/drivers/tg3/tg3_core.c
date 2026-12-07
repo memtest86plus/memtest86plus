@@ -272,8 +272,10 @@ static int tg3_open(struct net_device *dev)
 		/* memtest86+ adaptation: poll-only post-reset lifecycle. */
 		tg3_disable_ints(tp);
 		tg3_flag_set(tp, INIT_COMPLETE);
-if ( netdev_rx_enabled(tp->dev) )
+if ( netdev_rx_enabled(tp->dev) ) {
 		tg3_refill_prod_ring(tp);
+}
+		tp->link_retry_deadline = net_deadline(net_now(), TG3_LINK_RETRY_MS);
 	}
 
 	return err;

@@ -7,8 +7,10 @@
 #include <unistd.h>
 #include <byteswap.h>
 #include <ipxe/pci.h>
+#include <ipxe/netdevice.h>
 
 #include "tg3.h"
+#include "../../time.h"
 
 static void tg3_link_report(struct tg3 *tp);
 
@@ -1014,6 +1016,24 @@ void tg3_poll_link(struct tg3 *tp)
 		DBGC(tp->dev,"link_changed\n");
 		tp->hw_status->status &= ~SD_STATUS_LINK_CHG;
 		tg3_setup_phy(tp, 0);
+		tp->link_retry_deadline = net_deadline(net_now(), TG3_LINK_RETRY_MS);
+		return;
+	}
+
+	/* memtest86+ adaptation: this driver is poll-only and normally relies
+	 * on SD_STATUS_LINK_CHG to run PHY setup. If the initial autoneg
+	 * restart is lost, that event never arrives and the link stays down
+	 * forever. Re-run copper PHY bring-up at a bounded rate while it is
+	 * down so autoneg is restarted and a fresh BMSR read can report the
+	 * link. Serdes links are excluded: their bring-up is handled by the
+	 * fiber paths and must not be re-driven from the polling loop.
+	 */
+	if (!(tp->phy_flags & TG3_PHYFLG_ANY_SERDES) &&
+	    !netdev_link_ok(tp->dev) &&
+	    net_expired(net_now(), tp->link_retry_deadline)) {
+		DBGC(tp->dev, "link retry\n");
+		tg3_setup_phy(tp, 0);
+		tp->link_retry_deadline = net_deadline(net_now(), TG3_LINK_RETRY_MS);
 	}
 }
 
