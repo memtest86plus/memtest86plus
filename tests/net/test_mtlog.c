@@ -9,7 +9,7 @@
 uint32_t clks_per_msec;
 bool enable_tty_log;
 bool enable_net_log;
-static char serial_bytes[512], network_bytes[512];
+static char serial_bytes[1024], network_bytes[1024];
 static size_t serial_used, network_used;
 void net_log_record(const char *record, size_t size)
 {
@@ -95,6 +95,16 @@ int main(void)
     assert(diag_line);
     const char *diag_end = strstr(diag_line, "\r\n");
     assert(diag_end && (size_t)(diag_end - diag_line) < 256);
+    assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+
+    /* Words 16-31 are emitted as a separate diag2 record. */
+    test_net_info[0].diag[16] = 0xdeadbeef;
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_info();
+    assert(strstr(serial_bytes, " diag2="));
+    assert(strstr(serial_bytes, "deadbeef"));
     assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
     enable_tty_log = false;
     serial_bytes[0] = 0;

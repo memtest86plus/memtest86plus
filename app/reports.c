@@ -634,6 +634,17 @@ static void log_net_info(void)
             pos = log_net_diag_words(pos, net.diag, 0, 16);
             slog_end(pos);
         }
+        bool any2 = false;
+        for (unsigned word = 16; word < NET_DIAG_WORDS; word++) {
+            any2 |= net.diag[word] != 0;
+        }
+        if (any2) {
+            pos = slog_begin("net");
+            pos = log_net_prefix(pos, &net);
+            pos = buf_printf(pos, " diag2=");
+            pos = log_net_diag_words(pos, net.diag, 16, 32);
+            slog_end(pos);
+        }
 #endif
         if (net.index < NET_INFO_MAX) {
             log_link_up_logged[net.index] = net.link_up;

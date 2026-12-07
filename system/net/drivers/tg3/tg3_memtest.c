@@ -71,9 +71,79 @@ static void tg3_diag_snapshot(net_interface_t *interface, struct tg3 *tp)
     diag[15] = (uint32_t)(tp->tx_desc_map.phys >> 32);
 }
 
+/* Diagnostic: how long to watch autoneg before sampling again. */
+#define TG3_DIAG_SETTLE_MS 4000
+#define TG3_DIAG_SETTLE_STEP_MS 100
+_Static_assert(TG3_DIAG_SETTLE_MS % TG3_DIAG_SETTLE_STEP_MS == 0, "tg3 settle window is a whole number of steps");
+
+static uint32_t tg3_diag_readphy(struct tg3 *tp, int reg, uint32_t *errors, unsigned bit)
+{
+    uint32_t value = 0;
+    if (tg3_readphy(tp, reg, &value)) {
+        *errors |= 1u << bit;
+    }
+    return value & 0xffff;
+}
+
+enum { TG3_DIAG2_LAST = 28 };
+_Static_assert(TG3_DIAG2_LAST < NET_DIAG_WORDS, "tg3 diagnostics exceed NET_DIAG_WORDS");
+
 void tg3_memtest_diag(net_interface_t *interface, netdrv_memtest_state_t *s)
 {
-    tg3_diag_snapshot(interface, s->netdev->priv);
+    struct tg3 *tp = s->netdev->priv;
+    tg3_diag_snapshot(interface, tp);
+
+    /* Link diagnostics: the base snapshot is taken immediately after
+     * tg3_open(), so autoneg has had no time to resolve. Sample the PHY
+     * right away and again after it has settled, to separate an MDIO
+     * access failure (APE contention) from "autoneg runs, no link". */
+    uint32_t *diag = net_diag_words(interface);
+    uint32_t errors = 0;
+    uint32_t bmsr = tg3_diag_readphy(tp, MII_BMSR, &errors, 0);
+    uint32_t bmcr = tg3_diag_readphy(tp, MII_BMCR, &errors, 1);
+    uint32_t advertise = tg3_diag_readphy(tp, MII_ADVERTISE, &errors, 2);
+    uint32_t ctrl1000 = tg3_diag_readphy(tp, MII_CTRL1000, &errors, 3);
+    uint32_t stat1000 = tg3_diag_readphy(tp, MII_STAT1000, &errors, 4);
+    uint32_t aux = tg3_diag_readphy(tp, MII_TG3_AUX_STAT, &errors, 5);
+
+    /* diag2 layout (16-bit MII values packed low/high):
+     *  16 early BMSR/BMCR        17 early ADVERTISE/CTRL1000
+     *  18 early STAT1000/AUX     19 phy_flags   20 advertising
+     *  21 MDIO errors 0..5       22 late BMSR/BMCR
+     *  23 late STAT1000/AUX      24 late MDIO errors 0..3
+     *  25 settle ms  26 hw_status->status  27 link_ok  28 tp->link_up
+     */
+    diag[16] = bmsr | (bmcr << 16);
+    diag[17] = advertise | (ctrl1000 << 16);
+    diag[18] = stat1000 | (aux << 16);
+    diag[19] = tp->phy_flags;
+    diag[20] = tp->link_config.advertising;
+    diag[21] = errors;
+
+    uint64_t started = net_now();
+    uint64_t deadline = net_deadline(started, TG3_DIAG_SETTLE_MS);
+    uint32_t late_errors = 0;
+    uint32_t late_bmsr = 0, late_bmcr = 0;
+    do {
+        late_bmsr = tg3_diag_readphy(tp, MII_BMSR, &late_errors, 0);
+        late_bmcr = tg3_diag_readphy(tp, MII_BMCR, &late_errors, 1);
+        if (late_bmsr & BMSR_LSTATUS) {
+            break;
+        }
+        mdelay(TG3_DIAG_SETTLE_STEP_MS);
+    } while (!net_expired(net_now(), deadline));
+
+    uint32_t late_stat1000 = tg3_diag_readphy(tp, MII_STAT1000, &late_errors, 2);
+    uint32_t late_aux = tg3_diag_readphy(tp, MII_TG3_AUX_STAT, &late_errors, 3);
+    uint32_t elapsed = (uint32_t)(net_now() - started);
+
+    diag[22] = late_bmsr | (late_bmcr << 16);
+    diag[23] = late_stat1000 | (late_aux << 16);
+    diag[24] = late_errors;
+    diag[25] = elapsed;
+    diag[26] = tp->hw_status ? tp->hw_status->status : 0;
+    diag[27] = netdev_link_ok(tp->dev) ? 1 : 0;
+    diag[TG3_DIAG2_LAST] = (uint32_t)tp->link_up;
 }
 
 void tg3_memtest_poll(netdrv_memtest_state_t *s)
