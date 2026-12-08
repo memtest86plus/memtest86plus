@@ -2,7 +2,6 @@
 //
 // PowerPC (ppc64le) CPU information.
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -11,7 +10,6 @@
 #include "cpuid.h"
 #include "memsize.h"
 #include "pmem.h"
-#include "registers.h"
 #include "tsc.h"
 
 #include "cpuinfo.h"
@@ -48,27 +46,14 @@ uint32_t    cpu_clk_mhz = 0;
 // Private Functions
 //------------------------------------------------------------------------------
 
-// Makes the vector (AltiVec) instructions available to the calling CPU, or
-// unavailable again. The rest of the program is built not to use them.
-static void set_vector_facility(bool enable)
-{
-    uint64_t msr;
-    __asm__ __volatile__ ("mfmsr %0" : "=r" (msr));
-    if (enable) {
-        msr |= MSR_VEC;
-    } else {
-        msr &= ~(uint64_t)MSR_VEC;
-    }
-    __asm__ __volatile__ ("mtmsrd %0\n" "isync" : : "r" (msr) : "memory");
-}
-
 // Copies wlen * 64 bytes from src to dst, which must both be 16 byte aligned.
 // With wlen == 0, just executes the loop entry/exit overhead.
 //
 // This uses vector instructions, which every CPU we support has (they were
-// introduced long before POWER8), to move 16 bytes at a time. The vector
-// registers are separate from the floating point registers, so we don't
-// disturb anything the compiler might be using.
+// introduced long before POWER8), to move 16 bytes at a time. The startup
+// code makes them available. The rest of the program is built without vector
+// code, and the vector registers are separate from the floating point
+// registers, so we don't disturb anything the compiler might be using.
 static inline void copy_block(uintptr_t src, uintptr_t dst, uintptr_t wlen)
 {
     __asm__ __volatile__ (
@@ -189,8 +174,6 @@ static void measure_memory_bandwidth(void)
         return;
     }
 
-    set_vector_facility(true);
-
     // Measure L1 BW using 1/3rd of the total L1 cache size
     if (l1_cache) {
         l1_cache_speed = memspeed(bench_start_adr, (l1_cache/3)*1024, 50);
@@ -208,8 +191,6 @@ static void measure_memory_bandwidth(void)
 
     // Measure RAM BW
     ram_speed = memspeed(bench_start_adr, mem_test_len, 25);
-
-    set_vector_facility(false);
 }
 
 //------------------------------------------------------------------------------
