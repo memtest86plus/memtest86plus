@@ -103,6 +103,7 @@
 	li	r11, (MSR_IR | MSR_DR)
 	andc	r0, r0, r11
 	ori	r0, r0, (MSR_ME | MSR_FP | MSR_RI)
+	oris	r0, r0, ((MSR_VEC | MSR_VSX) >> 16)
 	bcl	20, 31, 193f
 193:	mflr	r11
 	addi	r11, r11, (194f - 193b)
