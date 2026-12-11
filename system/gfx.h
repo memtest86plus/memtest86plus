@@ -17,17 +17,46 @@
 #include "screen.h"
 
 /**
- * An image compressed as a run-length encoded stream of pixel bytes, each holding a
- * colour index (bits 7:4, 0 = transparent) and a 4-bit alpha value (bits 3:0).
- * Each run starts with a header byte h: if bit 7 is set, the next byte is repeated
- * (h & 0x7f) + 1 times, else (h & 0x7f) + 1 literal bytes follow (not PackBits).
+ * The largest width, in pixels, at which a vector image can be drawn.
+ */
+#define GFX_MAX_VECTOR_WIDTH    1280
+
+/**
+ * A run of a vector image: a row of glyphs filled with one colour, starting at
+ * (x,y) image units.
  */
 typedef struct {
-    int             width;
-    int             height;
-    uint32_t        colours[4];
-    const uint8_t   *data;
-} gfx_image_t;
+    uint32_t        colour;
+    uint16_t        x;
+    uint16_t        y;
+    uint16_t        count;
+} gfx_run_t;
+
+/**
+ * A vector image, drawn at any width: a list of runs of glyphs, the glyphs being
+ * filled outlines made of straight lines and quadratic Bezier curves. Sizes and
+ * positions are in image units.
+ *
+ * places has one entry per glyph of each run in turn: the glyph number in bits
+ * 15:11 and the distance from the origin of the previous glyph of the run (from
+ * the run origin for the first one) in bits 10:0.
+ *
+ * glyphs is a stream of contours. Each contour starts with its number of points n
+ * (at most 127), followed by (n + 7) / 8 bytes of flags (bit i set if point i is
+ * the control point of a curve that ends at the next point, the other points being
+ * joined by lines), then by n pairs of signed bytes (dx, dy), each point relative
+ * to the previous one. The first point of a contour is relative to the first point
+ * of the previous contour (to the glyph origin for the first one), and a contour
+ * closes back on its first point. A zero byte ends the glyph.
+ */
+typedef struct {
+    uint16_t        width;
+    uint16_t        height;
+    int             num_runs;
+    const gfx_run_t *runs;
+    const uint16_t  *places;
+    const uint8_t   *glyphs;
+} gfx_vector_t;
 
 /**
  * Initialises the drawing primitives for the specified framebuffer.
@@ -46,9 +75,18 @@ void gfx_fill_rect(int x, int y, int width, int height, uint32_t colour);
 void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str);
 
 /**
- * Draws the image at (x,y) (top left), blended over black,
- * and at half size if shrink is true.
+ * Returns the height in pixels of the vector image when drawn at the specified
+ * width.
  */
-void gfx_draw_image(int x, int y, const gfx_image_t *image, bool shrink);
+static inline int gfx_vector_height(int width, const gfx_vector_t *image)
+{
+    return (width * image->height + image->width - 1) / image->width;
+}
+
+/**
+ * Draws the vector image at (x,y) (top left), scaled to the specified width in
+ * pixels (at most GFX_MAX_VECTOR_WIDTH), blended over black. Not reentrant.
+ */
+void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image);
 
 #endif // GFX_H

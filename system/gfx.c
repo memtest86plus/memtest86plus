@@ -14,18 +14,10 @@
 // Constants
 //------------------------------------------------------------------------------
 
-#define MAX_IMAGE_WIDTH     1024
+#define MAX_GLYPH_POINTS    127
 
-//------------------------------------------------------------------------------
-// Private Types
-//------------------------------------------------------------------------------
-
-typedef struct {
-    const uint8_t   *src;
-    int             count;
-    bool            repeat;
-    uint8_t         value;
-} rle_state_t;
+#define SUB_SCANLINES       16      // samples per pixel row (a divisor of 256)
+#define CURVE_STEPS         8       // lines per curve (the curve code relies on this value)
 
 //------------------------------------------------------------------------------
 // Private Variables
@@ -33,7 +25,14 @@ typedef struct {
 
 static screen_fb_t fb;
 
-static uint8_t image_row[2][MAX_IMAGE_WIDTH];
+// The coverage of the pixels of one row of a vector image, as signed differences
+// between neighbours, and the row it applies to.
+static int16_t row_cover[GFX_MAX_VECTOR_WIDTH + 2];
+static int row_num;
+static int row_width;
+
+// The points of one contour, in 24.8 fixed-point pixels, followed by a copy of the first one.
+static int contour[MAX_GLYPH_POINTS + 1][2];
 
 static font_scale_t text_scale;
 
@@ -55,43 +54,97 @@ static void put_pixel(int x, int y, uint32_t pixel)
     ((uint32_t *)fb.base)[y * fb.stride + x] = pixel;
 }
 
-static uint32_t image_colour(const gfx_image_t *image, uint8_t value)
+// Adds an edge of an outline to the coverage of the current row: each sample line that
+// the edge crosses is covered from the crossing to the right, with the sign of the direction
+// of the edge, so the edges of a closed outline cancel out everywhere but inside it.
+static void add_edge(int x0, int y0, int x1, int y1)
 {
-    int index = value >> 4;
-    int alpha = value & 0xf;
-    if (index == 0 || index > 3) return 0;
-
-    uint32_t fg = image->colours[index];
-    uint32_t colour = 0;
-    for (int shift = 0; shift < 24; shift += 8) {
-        colour |= (((fg >> shift) & 0xff) * alpha / 15) << shift;
+    int dir = 1;
+    if (y0 > y1) {
+        int t;
+        t = x0; x0 = x1; x1 = t;
+        t = y0; y0 = y1; y1 = t;
+        dir = -1;
     }
-    return colour;
+    int top = row_num << 8;
+    for (int y = top + 128 / SUB_SCANLINES; y < top + 256; y += 256 / SUB_SCANLINES) {
+        if (y < y0 || y >= y1) continue;
+
+        int x = x0 + (int64_t)(x1 - x0) * (y - y0) / (y1 - y0);
+        if (x < 0) x = 0;
+        if (x > row_width << 8) x = row_width << 8;
+        int frac = x & 0xff;
+        row_cover[(x >> 8)]     += dir * (256 - frac);
+        row_cover[(x >> 8) + 1] += dir * frac;
+    }
 }
 
-static uint32_t average4(uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3)
+// Adds a quadratic Bezier curve from a to b with control point c, as CURVE_STEPS edges.
+static void add_curve(const int *a, const int *c, const int *b)
 {
-    uint32_t colour = 0;
-    for (int shift = 0; shift < 24; shift += 8) {
-        uint32_t sum = ((c0 >> shift) & 0xff) + ((c1 >> shift) & 0xff)
-                     + ((c2 >> shift) & 0xff) + ((c3 >> shift) & 0xff);
-        colour |= (sum / 4) << shift;
+    // Forward differences, in 1/64 units: 64 * B(j/8) = 64a + 16j(c - a) + j*j(a - 2c + b).
+    int point[2], delta[2], delta2[2], from[2];
+    for (int i = 0; i < 2; i++) {
+        delta2[i] = a[i] - 2 * c[i] + b[i];
+        delta[i]  = 16 * (c[i] - a[i]) + delta2[i];
+        point[i]  = 64 * a[i];
+        from[i]   = a[i];
     }
-    return colour;
+    for (int step = 0; step < CURVE_STEPS; step++) {
+        int to[2];
+        for (int i = 0; i < 2; i++) {
+            point[i] += delta[i];
+            delta[i] += 2 * delta2[i];
+            to[i] = point[i] >> 6;
+        }
+        add_edge(from[0], from[1], to[0], to[1]);
+        from[0] = to[0];
+        from[1] = to[1];
+    }
 }
 
-static uint8_t rle_next(rle_state_t *rle)
+// Adds the outline of a glyph, with its origin at (x,y) image units, to the coverage of the
+// current row. scale is the number of pixels per image unit in 16.16 fixed point.
+static void add_glyph(const uint8_t *data, int number, int x, int y, int scale)
 {
-    if (rle->count == 0) {
-        uint8_t header = *rle->src++;
-        rle->repeat = header & 0x80;
-        rle->count  = (header & 0x7f) + 1;
-        if (rle->repeat) {
-            rle->value = *rle->src++;
+    for (;;) {
+        int num_points = *data++;
+        if (num_points == 0) {
+            if (number-- == 0) return;
+            continue;
+        }
+        const uint8_t *flags = data;
+        data += (num_points + 7) / 8;
+        if (number != 0) {
+            data += 2 * num_points;
+            continue;
+        }
+
+        int px = x;
+        int py = y;
+        for (int i = 0; i < num_points; i++) {
+            px += (int8_t)*data++;
+            py += (int8_t)*data++;
+            if (i == 0) {
+                x = px;
+                y = py;
+            }
+            contour[i][0] = (px * scale) >> 8;
+            contour[i][1] = (py * scale) >> 8;
+        }
+        contour[num_points][0] = contour[0][0];
+        contour[num_points][1] = contour[0][1];
+
+        for (int i = 1; i <= num_points; i++) {
+            const int *from = contour[i - 1];
+            if (i < num_points && ((flags[i / 8] >> (i % 8)) & 1)) {
+                add_curve(from, contour[i], contour[i + 1]);
+                i++;
+            } else {
+                add_edge(from[0], from[1], contour[i][0], contour[i][1]);
+            }
         }
     }
-    rle->count--;
-    return rle->repeat ? rle->value : *rle->src++;
 }
 
 //------------------------------------------------------------------------------
@@ -150,32 +203,41 @@ void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str)
     }
 }
 
-void gfx_draw_image(int x, int y, const gfx_image_t *image, bool shrink)
+void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image)
 {
-    if (image->width > MAX_IMAGE_WIDTH) return;
+    if (width > GFX_MAX_VECTOR_WIDTH) width = GFX_MAX_VECTOR_WIDTH;
 
-    rle_state_t rle = { .src = image->data, .count = 0, .repeat = false, .value = 0 };
+    int scale  = (width << 16) / image->width;
+    int height = gfx_vector_height(width, image);
 
-    int step = shrink ? 2 : 1;
-    for (int row = 0; row + step <= image->height; row += step) {
-        for (int i = 0; i < step; i++) {
-            for (int col = 0; col < image->width; col++) {
-                image_row[i][col] = rle_next(&rle);
+    row_width = width;
+
+    // Each row is drawn in one go, without reading the framebuffer back: the outlines
+    // of a run are walked once per row.
+    const uint16_t *place = image->places;
+    for (int i = 0; i < image->num_runs; i++) {
+        const gfx_run_t *run = &image->runs[i];
+        for (row_num = 0; row_num < height; row_num++) {
+            int glyph_x = run->x;
+            for (int j = 0; j < run->count; j++) {
+                glyph_x += place[j] & 0x7ff;
+                add_glyph(image->glyphs, place[j] >> 11, glyph_x, run->y, scale);
             }
-        }
-        int py = y + row / step;
-        for (int col = 0; col + step <= image->width; col += step) {
-            uint32_t colour;
-            if (shrink) {
-                colour = average4(image_colour(image, image_row[0][col]),
-                                  image_colour(image, image_row[0][col + 1]),
-                                  image_colour(image, image_row[1][col]),
-                                  image_colour(image, image_row[1][col + 1]));
-            } else {
-                if ((image_row[0][col] >> 4) == 0) continue;
-                colour = image_colour(image, image_row[0][col]);
+            int sum = 0;
+            for (int col = 0; col < width; col++) {
+                sum += row_cover[col];
+                row_cover[col] = 0;
+                int coverage = (sum < 0 ? -sum : sum) / SUB_SCANLINES;
+                if (coverage == 0) continue;
+                if (coverage > 256) coverage = 256;
+                // The image is only drawn on black: a partly covered pixel is a darker shade.
+                uint32_t shade = ((((run->colour & 0xff00ff) * coverage) >> 8) & 0xff00ff)
+                               | ((((run->colour & 0x00ff00) * coverage) >> 8) & 0x00ff00);
+                put_pixel(x + col, y + row_num, pack(shade));
             }
-            put_pixel(x + col / step, py, pack(colour));
+            row_cover[width] = 0;
+            row_cover[width + 1] = 0;
         }
+        place += run->count;
     }
 }
