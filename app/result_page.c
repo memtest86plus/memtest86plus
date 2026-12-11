@@ -48,6 +48,8 @@
 #define TEXT_FAIL       0xff5a5a
 #define TEXT_SUSPECT    0xf0b030
 
+#define LOGO_WIDTH      320                 // pixels
+
 #define MAX_SLOTS       MAX_DMI_MEM_DEVICES
 #define MAX_ROW_SLOTS   8                   // more slots are drawn on two rows
 
@@ -565,8 +567,8 @@ static void draw(void)
 
     // Header: logo, verdict, summary, notice.
     if (fb.height >= 600) {
-        gfx_draw_image(cx - splash_logo_white.width / 4, y, &splash_logo_white, true);
-        y += splash_logo_white.height / 2 + line / 2;
+        gfx_draw_vector(cx - LOGO_WIDTH / 2, y, LOGO_WIDTH, &splash_logo_white);
+        y += gfx_vector_height(LOGO_WIDTH, &splash_logo_white) + line / 2;
     }
 
     int verdict_scale = (fb.height >= 900) ? 5 : (fb.height >= 600) ? 4 : 2;

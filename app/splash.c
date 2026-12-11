@@ -23,6 +23,8 @@
 // Constants
 //------------------------------------------------------------------------------
 
+#define LOGO_WIDTH          640         // pixels, halved on a small screen
+
 #define VERSION_COLOUR      0x8f8f8f
 #define STATUS_COLOUR       0xbfbfbf
 
@@ -67,11 +69,13 @@ void splash_start(void)
     // The framebuffer is still black from screen_init().
     gfx_init(&fb);
 
-    bool shrink = fb.width < 1024;
-    int logo_width  = shrink ? splash_logo_white.width  / 2 : splash_logo_white.width;
-    int logo_height = shrink ? splash_logo_white.height / 2 : splash_logo_white.height;
+    // A third of the width on a large screen.
+    int logo_width = fb.width < 1024 ? LOGO_WIDTH / 2 : LOGO_WIDTH;
+    if (logo_width < fb.width / 3) logo_width = fb.width / 3;
+    if (logo_width > GFX_MAX_VECTOR_WIDTH) logo_width = GFX_MAX_VECTOR_WIDTH;
+    int logo_height = gfx_vector_height(logo_width, &splash_logo_white);
     int logo_y = (fb.height * 2) / 5 - logo_height / 2;
-    gfx_draw_image((fb.width - logo_width) / 2, logo_y, &splash_logo_white, shrink);
+    gfx_draw_vector((fb.width - logo_width) / 2, logo_y, logo_width, &splash_logo_white);
 
     text_scale = fb.width >= 1280 ? 2 : 1;
     status_row = (fb.height * 3) / 4;
