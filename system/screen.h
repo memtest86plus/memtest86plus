@@ -100,7 +100,14 @@ bool screen_hold(screen_fb_t *fb);
 bool screen_can_hold(void);
 
 /**
- * Ends a screen_hold(): clears the framebuffer and repaints the text display.
+ * Blanks the display and diverts text output to the shadow buffer until
+ * screen_release(). Available in every display mode.
+ */
+void screen_blank(void);
+
+/**
+ * Ends a screen_hold() or a screen_blank(): clears the framebuffer and repaints
+ * the text display.
  */
 void screen_release(void);
 
