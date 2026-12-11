@@ -329,9 +329,11 @@ has been set by the BIOS or by the intermediate bootloader. When booted in
 UEFI mode, Memtest86+ will normally select the smallest available screen
 resolution that encompasses its 640x400 pixel display. On x86-64, AArch64 and
 LoongArch64, it instead keeps the current resolution (normally the native one
-of the screen) if it is no larger than 1920x1200, else selects the largest
-available resolution within that limit, shows the splash screen and scales the
-display to fit the screen.
+of the screen), shows the splash screen and scales the display to fit the
+screen, up to three times its size (1920x1200). If the current resolution has
+more than 1200 lines, it selects the largest available resolution within
+1920x1200, so that the display still fills the screen; if there is none, the
+display is shown in the centre of the screen.
 Some BIOSs return incorrect information about the available display modes, so
 you can override this by adding the "screen.mode=" option on the boot command
 line (or use the smallest resolution with "nosplash").
