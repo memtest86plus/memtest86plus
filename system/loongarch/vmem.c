@@ -23,6 +23,7 @@ extern uint8_t highest_map_bit;
 #define MAX_REGION_PAGES  256     // VM pages
 #define PCI_IO_PERFIX     0xEULL << 40
 #define DMW0_BASE         0x8000000000000000
+#define DMW2_BASE         0xA000000000000000
 #define MMIO_BASE         DMW0_BASE | PCI_IO_PERFIX
 
 #define PCIE32_LOW_ADDRESS   0x30000000
@@ -76,8 +77,13 @@ bool map_window(int context_id __attribute__((unused)), uintptr_t start_page __a
     return true;
 }
 
-void set_write_combining(uintptr_t virt_addr __attribute__((unused)), size_t size __attribute__((unused)))
+uintptr_t set_write_combining(uintptr_t virt_addr, size_t size __attribute__((unused)))
 {
+    // Same region through the weakly-ordered uncached window (DMW2) instead of the uncached one (DMW0).
+    if ((virt_addr >> 60) == (DMW0_BASE >> 60)) {
+        virt_addr += DMW2_BASE - DMW0_BASE;
+    }
+    return virt_addr;
 }
 
 void *first_word_mapping(uintptr_t page, int context_id __attribute__((unused)))

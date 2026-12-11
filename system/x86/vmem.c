@@ -172,10 +172,10 @@ uintptr_t map_region(uintptr_t base_addr, size_t size, bool only_for_startup)
     return VM_REGION_START + first_virt_page * VM_PAGE_SIZE + base_addr % VM_PAGE_SIZE;
 }
 
-void set_write_combining(uintptr_t virt_addr, size_t size)
+uintptr_t set_write_combining(uintptr_t virt_addr, size_t size)
 {
 #ifdef __x86_64__
-    if (virt_addr == 0 || !cpuid_info.flags.pat) return;
+    if (virt_addr == 0 || !cpuid_info.flags.pat) return virt_addr;
 
     // PAT entry 7 (PAT+PCD+PWT), set to write-combining by the startup code.
     uint64_t *pd[4] = { pd0, pd1, pd2, pd3 };
@@ -185,9 +185,9 @@ void set_write_combining(uintptr_t virt_addr, size_t size)
     }
     load_pdbr();
 #else
-    (void)virt_addr;
     (void)size;
 #endif
+    return virt_addr;
 }
 
 bool map_window(int context_id, uintptr_t start_page)

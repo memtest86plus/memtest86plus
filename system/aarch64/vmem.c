@@ -356,8 +356,9 @@ bool map_window(int context_id __attribute__((unused)), uintptr_t start_page __a
     return true;
 }
 
-void set_write_combining(uintptr_t virt_addr __attribute__((unused)), size_t size __attribute__((unused)))
+uintptr_t set_write_combining(uintptr_t virt_addr, size_t size __attribute__((unused)))
 {
+    return virt_addr;   // the frame buffer is mapped non-cacheable by paging_init()
 }
 
 void *first_word_mapping(uintptr_t page, int context_id __attribute__((unused)))

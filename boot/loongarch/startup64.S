@@ -327,6 +327,8 @@ Jmp:
     csrwr   $t0, LOONGARCH_CSR_DMWIN0   # Uncache able address window, MMIO base: 0x8000000000000000
     li.d    $t0, 0x11                   # Cache able address window, PA == VA
     csrwr   $t0, LOONGARCH_CSR_DMWIN1
+    li.d    $t0, 0xA000000000000021     # Write-combining (WUC) address window, for the frame buffer
+    csrwr   $t0, LOONGARCH_CSR_DMWIN2
 
     li.w    $t0, 0xB0        # PG mode, load/store cacheable, instructions cacheable, disable intrrupts, DMWn effected.
     csrwr   $t0, LOONGARCH_CSR_CRMD
