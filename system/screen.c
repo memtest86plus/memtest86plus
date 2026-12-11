@@ -506,6 +506,22 @@ bool screen_hold(screen_fb_t *fb)
     return true;
 }
 
+void screen_blank(void)
+{
+    if (screen_held) return;
+
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            put_char(row, col, ' ', 0);
+            shadow_buffer[row][col] = cell;
+        }
+    }
+    held_put_char = put_char;
+    put_char = hold_put_char;
+    screen_held = true;
+}
+
 void screen_release(void)
 {
     if (!screen_held) return;

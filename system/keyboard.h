@@ -19,6 +19,11 @@
 #define ESC     27
 
 /**
+ * The character returned for the F12 key (Ctrl-L on a serial console).
+ */
+#define F12     12
+
+/**
  * A set of supported keyboard types.
  */
 typedef enum {
@@ -40,7 +45,8 @@ void keyboard_init(void);
 /**
  * Checks if a key has been pressed and returns the primary ASCII character
  * corresponding to that key if so, otherwise returns the null character.
- * F1 to F10 are mapped to the corresponding decimal digit (F10 -> 0). The
+ * F1 to F10 are mapped to the corresponding decimal digit (F10 -> 0), F12 to
+ * the F12 character. The
  * Up, Down, Left, Right cursor keys are mapped to 'u', 'd', 'l', 'r'. All
  * other keys that don't have a corresponding ASCII character are ignored.
  * Characters are only returned for key presses, not key releases. A US

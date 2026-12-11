@@ -355,6 +355,10 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
     * toggles use of multiple CPU cores (SMP), at startup
     * shows the DIMM result page, when running tests (x86-64 native
       graphics mode only)
+  * F12
+    * when running tests, cycles the display theme: classic (blue), dark,
+      screen off. Any key turns the screen back on, in the classic theme.
+      The screen is only painted black: the backlight is not switched off
   * Space
     * toggles scroll lock (stops/starts error message scrolling)
   * Enter

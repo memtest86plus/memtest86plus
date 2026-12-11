@@ -214,6 +214,7 @@ ISR_GP_REGS_ONLY void interrupt(struct trap_regs *trap_regs)
 
     splash_end();
     result_page_hide();
+    screen_release();
 
     clear_message_area();
 
