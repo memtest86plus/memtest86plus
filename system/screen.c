@@ -438,6 +438,17 @@ void screen_init(void)
 #if defined(SPLASH_SCREEN)
             font_scale_init(&cell_scale, cell_width, cell_height);
 #endif
+            // On a larger screen, graphics are limited to the centre: the area of the display at its maximum scale.
+            int max_width  = SCREEN_WIDTH  * FONT_WIDTH  * MAX_SCALE_X2 / 2;
+            int max_height = SCREEN_HEIGHT * FONT_HEIGHT * MAX_SCALE_X2 / 2;
+            if (native_fb.width > max_width) {
+                native_fb.base += (native_fb.width - max_width) / 2 * lfb_bytes_per_pixel;
+                native_fb.width = max_width;
+            }
+            if (native_fb.height > max_height) {
+                native_fb.base += (native_fb.height - max_height) / 2 * lfb_stride;
+                native_fb.height = max_height;
+            }
         }
 
         // Blank the whole framebuffer.
