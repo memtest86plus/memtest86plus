@@ -72,12 +72,15 @@ uintptr_t map_region(uintptr_t base_addr, size_t size, bool only_for_startup);
 
 /**
  * Makes an already mapped region write-combining, where supported (used for
- * the frame buffer).
+ * the frame buffer). The region must not be read afterwards.
  *
  * \param virt_addr         - the virtual byte address of the region.
  * \param size              - the region size in bytes.
+ *
+ * \returns
+ * The virtual address to use for the region from now on.
  */
-void set_write_combining(uintptr_t virt_addr, size_t size);
+uintptr_t set_write_combining(uintptr_t virt_addr, size_t size);
 
 /**
  * Prepares the mapping for 1..VMEM_MAX_CONTEXTS execution contexts, before AP startup (on x86-64,

@@ -327,10 +327,11 @@ take care of this automatically.
 When booted in legacy mode, Memtest86+ will use the screen resolution that
 has been set by the BIOS or by the intermediate bootloader. When booted in
 UEFI mode, Memtest86+ will normally select the smallest available screen
-resolution that encompasses its 640x400 pixel display. On x86-64, it instead
-keeps the current resolution (normally the native one of the screen) if it is
-no larger than 1920x1200, else selects the largest available resolution within
-that limit, shows the splash screen and scales the display to fit the screen.
+resolution that encompasses its 640x400 pixel display. On x86-64, AArch64 and
+LoongArch64, it instead keeps the current resolution (normally the native one
+of the screen) if it is no larger than 1920x1200, else selects the largest
+available resolution within that limit, shows the splash screen and scales the
+display to fit the screen.
 Some BIOSs return incorrect information about the available display modes, so
 you can override this by adding the "screen.mode=" option on the boot command
 line (or use the smallest resolution with "nosplash").
@@ -353,8 +354,8 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
     * enters the configuration menu
   * F2
     * toggles use of multiple CPU cores (SMP), at startup
-    * shows the DIMM result page, when running tests (x86-64 native
-      graphics mode only)
+    * shows the DIMM result page, when running tests (native graphics
+      mode only, not on 32-bit x86)
   * F12
     * when running tests, cycles the display theme: classic (blue), dark,
       screen off. Any key turns the screen back on, in the classic theme.
@@ -529,8 +530,9 @@ flip does not mean the address is a defective cell under normal use.
 
 ### DIMM Result Page
 
-On x86-64, when booted in UEFI mode with the native screen resolution, a
-graphical page shows the memory slots reported by the BIOS and their state.
+When booted in UEFI mode with the native screen resolution (not on 32-bit
+x86), a graphical page shows the memory slots reported by the BIOS and their
+state.
 It replaces the PASS/FAIL pop-up at the end of each pass, until dismissed by
 a key press, and can be shown at any time with the F2 key.
 

@@ -18,7 +18,7 @@ else
   GIT_AVAILABLE = true
 endif
 
-CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow -march=armv8-a -DARCH_BITS=64 \
+CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow -march=armv8-a -DARCH_BITS=64 -DSPLASH_SCREEN \
          -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden \
          -mno-outline-atomics
 
@@ -42,6 +42,8 @@ SYS_OBJS = system/acpi.o \
            system/ehci.o \
            system/fat32.o \
            system/font.o \
+           system/font_scale.o \
+           system/gfx.o \
            system/heap.o \
            system/hwquirks.o \
            system/keyboard.o \
@@ -101,6 +103,9 @@ APP_OBJS = app/badram.o \
            app/error.o \
            app/main.o \
            app/reports.o \
+           app/result_page.o \
+           app/splash.o \
+           app/splash_logo.o \
            app/aarch64/interrupt.o
 
 OBJS = boot/startup.o boot/efisetup.o $(SYS_OBJS) $(IMC_OBJS) $(LIB_OBJS) $(TST_OBJS) $(APP_OBJS)
