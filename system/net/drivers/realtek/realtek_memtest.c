@@ -30,7 +30,8 @@ const struct pci_device_id *realtek_memtest_match(uint16_t vendor, uint16_t devi
 
 bool realtek_memtest_start(net_interface_t *interface)
 {
-    realtek_memtest_state_t *s = net_memtest_start_prepare(interface, realtek_memtest_match, realtek_probe, RTL_BAR_SIZE);
+    uint64_t bar_size = realtek_bar_size(interface->resources.controller.vendor, interface->resources.controller.device);
+    realtek_memtest_state_t *s = net_memtest_start_prepare(interface, realtek_memtest_match, realtek_probe, bar_size);
     if (!s) {
         return false;
     }
@@ -49,6 +50,9 @@ void realtek_memtest_diag(net_interface_t *interface, netdrv_memtest_state_t *s)
     struct realtek_nic *rtl = s->netdev->priv;
     uint32_t *diag = net_diag_words(interface);
     unsigned int rx_iobufs = 0;
+
+    if (!rtl->have_ocp)
+        return;
     uint32_t mac_lo;
     uint32_t mac_hi;
 
@@ -63,13 +67,16 @@ void realtek_memtest_diag(net_interface_t *interface, netdrv_memtest_state_t *s)
     mac_hi =    (uint32_t)rtl->iface->mac[4]
              | ((uint32_t)rtl->iface->mac[5] << 8);
 
-    diag[0] = (rtl->legacy ? 1u : 0u) |
-              (rtl->have_phy_regs ? 2u : 0u);
+    diag[0] = (rtl->mac_ver << 16) | (rtl->mcfg << 8) |
+              (rtl->legacy ? 1u : 0u) |
+              (rtl->have_ocp ? 2u : 0u) |
+              (rtl->have_phy_regs ? 4u : 0u);
     diag[1] = ((uint32_t)s->pci.device << 16) | pci_read_config8(&s->pci, 0x08);
     diag[2] = readl(rtl->regs + RTL_TCR);
     diag[3] = readl(rtl->regs + RTL_RCR);
-    diag[4] = readw(rtl->regs + RTL_PHYSTATUS);
-    diag[5] = rtl->tppoll << 16;
+    diag[4] = (rtl->mac_ver == 80) ? readl(rtl->regs + RTL_PHYSTATUS) :
+              readw(rtl->regs + RTL_PHYSTATUS);
+    diag[5] = (rtl->tppoll << 16) | (rtl->mac_ver >= 80 ? 1u : 0u);
     diag[6] = (uint32_t)rtl->tx.map.phys;
     diag[7] = (uint32_t)(rtl->tx.map.phys >> 32);
     diag[8] = (uint32_t)rtl->rx.map.phys;
@@ -79,7 +86,7 @@ void realtek_memtest_diag(net_interface_t *interface, netdrv_memtest_state_t *s)
     diag[12] = mac_lo;
     diag[13] = mac_hi | (rx_iobufs << 16);
     diag[14] = readw(rtl->regs + RTL_RMS) | ((uint32_t)readw(rtl->regs + RTL_CPCR) << 16);
-    diag[15] = 0;
+    diag[15] = readl(rtl->regs + RTL_MISC);
 }
 
 void realtek_memtest_poll(netdrv_memtest_state_t *s)

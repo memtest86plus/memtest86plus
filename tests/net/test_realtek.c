@@ -160,7 +160,16 @@ int main(void)
     assert(realtek_memtest_match(0x10ec, 0x8139) != NULL);
     assert(realtek_memtest_match(0x10ec, 0x8168) != NULL);
     assert(realtek_memtest_match(0x10ec, 0x8169) != NULL);
+    assert(realtek_memtest_match(0x10ec, 0x8125) != NULL);
+    assert(realtek_memtest_match(0x10ec, 0x8126) != NULL);
     assert(realtek_memtest_match(0x10ec, 0xffff) == NULL);
+
+    struct pci_device pci_8125 = {.vendor = 0x10ec, .device = 0x8125};
+    struct pci_device pci_8126 = {.vendor = 0x10ec, .device = 0x8126};
+    struct pci_device pci_8139 = {.vendor = 0x10ec, .device = 0x8139};
+    assert(realtek_bar_size(pci_8125.vendor, pci_8125.device) == RTL_BAR_SIZE_8125);
+    assert(realtek_bar_size(pci_8126.vendor, pci_8126.device) == RTL_BAR_SIZE_8125);
+    assert(realtek_bar_size(pci_8139.vendor, pci_8139.device) == RTL_BAR_SIZE);
 
     net_interface_t n = init(false);
     uint32_t base = n.arena.used;
@@ -256,5 +265,5 @@ int main(void)
     assert(!net_phy_read(&unmapped, 0, 0, &phy_value));
     assert(!net_phy_write(&unmapped, 0, 0, 0));
     assert(!net_phy_read(NULL, 0, 0, &phy_value));
-    puts("Realtek: re-imported match, budget, C+/legacy setup, TX/RX, relocation and stop passed");
+    puts("Realtek: re-imported match, 8125/8126 BAR sizing, budget, C+/legacy setup, TX/RX, relocation and stop passed");
 }

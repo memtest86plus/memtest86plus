@@ -42,6 +42,7 @@ FILE_SECBOOT ( PERMITTED );
 #include "../../eeprom.h"
 #include "../../phy.h"
 #include "realtek_hw.h"
+#include "realtek_8125_tables.h"
 
 /* memtest86+ adaptation: direct current-image PHY helpers. */
 static int realtek_mii_read ( struct realtek_nic *rtl, unsigned int reg );
@@ -149,6 +150,536 @@ static int realtek_fetch_mac_eeprom ( struct realtek_nic *rtl,
 
 /******************************************************************************
  *
+ * GPHY OCP interface
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Read from GPHY OCP register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @ret value		Data read, or negative error
+ */
+static int realtek_gphy_ocp_read ( struct realtek_nic *rtl, uint32_t reg ) {
+	uint32_t value;
+	unsigned int i;
+
+	/* OCP registers are 16-bit and must be 2-byte aligned */
+	if ( reg & 0xffff0001 )
+		return -EINVAL;
+
+	/* Initiate read */
+	writel ( ( reg << 15 ), rtl->regs + RTL_GPHY_OCP );
+
+	/* Wait for read to complete */
+	for ( i = 0 ; i < RTL_GPHY_OCP_MAX_WAIT_US ; i++ ) {
+		value = readl ( rtl->regs + RTL_GPHY_OCP );
+		if ( value & RTL_OCPAR_FLAG )
+			return ( value & RTL_EPHYAR_DATA_MASK );
+		udelay ( 1 );
+	}
+
+	DBGC ( rtl, "REALTEK %p timed out waiting for GPHY OCP read\n", rtl );
+	return -ETIMEDOUT;
+}
+
+/**
+ * Write to GPHY OCP register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @v data		Data to write
+ */
+static void realtek_gphy_ocp_write ( struct realtek_nic *rtl, uint32_t reg,
+				     uint32_t data ) {
+	unsigned int i;
+
+	/* OCP registers are 16-bit and must be 2-byte aligned */
+	if ( reg & 0xffff0001 )
+		return;
+
+	/* Initiate write */
+	writel ( ( RTL_OCPAR_FLAG | ( reg << 15 ) | data ),
+		 rtl->regs + RTL_GPHY_OCP );
+
+	/* Wait for write to complete */
+	for ( i = 0 ; i < RTL_GPHY_OCP_MAX_WAIT_US ; i++ ) {
+		if ( ! ( readl ( rtl->regs + RTL_GPHY_OCP ) & RTL_OCPAR_FLAG ) )
+			return;
+		udelay ( 1 );
+	}
+
+	DBGC ( rtl, "REALTEK %p timed out waiting for GPHY OCP write\n", rtl );
+}
+
+/**
+ * Modify GPHY OCP register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @v clear		Bits to clear
+ * @v set		Bits to set
+ */
+static void realtek_gphy_ocp_modify ( struct realtek_nic *rtl, uint32_t reg,
+				      uint32_t clear, uint32_t set ) {
+	int data;
+
+	data = realtek_gphy_ocp_read ( rtl, reg );
+	if ( data < 0 )
+		return;
+	data &= ~clear;
+	data |= set;
+	realtek_gphy_ocp_write ( rtl, reg, data );
+}
+
+/**
+ * Read from CSI register
+ *
+ * @v rtl		Realtek device
+ * @v addr		PCI configuration space address
+ * @ret value		Data read, or all ones on error
+ */
+static uint32_t realtek_csi_read ( struct realtek_nic *rtl,
+				   unsigned int addr ) {
+	uint32_t value;
+	unsigned int i;
+
+	/* Initiate read */
+	writel ( ( ( addr & RTL_CSIAR_ADDR_MASK ) | RTL_CSIAR_BYTE_ENABLE |
+		   ( PCI_FUNC ( rtl->pci->busdevfn ) << 16 ) ),
+		 rtl->regs + RTL_CSIAR );
+
+	/* Wait for read to complete */
+	for ( i = 0 ; i < RTL_MII_MAX_WAIT_US ; i++ ) {
+		value = readl ( rtl->regs + RTL_CSIAR );
+		if ( value & RTL_CSIAR_FLAG )
+			return readl ( rtl->regs + RTL_CSIDR );
+		udelay ( 1 );
+	}
+
+	DBGC ( rtl, "REALTEK %p timed out waiting for CSI read\n", rtl );
+	return ~0;
+}
+
+/**
+ * Write to CSI register
+ *
+ * @v rtl		Realtek device
+ * @v addr		PCI configuration space address
+ * @v value		Data to write
+ */
+static void realtek_csi_write ( struct realtek_nic *rtl, unsigned int addr,
+				uint32_t value ) {
+	unsigned int i;
+
+	/* Initiate write */
+	writel ( value, rtl->regs + RTL_CSIDR );
+	writel ( ( RTL_CSIAR_FLAG | ( addr & RTL_CSIAR_ADDR_MASK ) |
+		   RTL_CSIAR_BYTE_ENABLE |
+		   ( PCI_FUNC ( rtl->pci->busdevfn ) << 16 ) ),
+		 rtl->regs + RTL_CSIAR );
+
+	/* Wait for write to complete */
+	for ( i = 0 ; i < RTL_MII_MAX_WAIT_US ; i++ ) {
+		if ( ! ( readl ( rtl->regs + RTL_CSIAR ) & RTL_CSIAR_FLAG ) )
+			return;
+		udelay ( 1 );
+	}
+
+	DBGC ( rtl, "REALTEK %p timed out waiting for CSI write\n", rtl );
+}
+
+/**
+ * Modify CSI register
+ *
+ * @v rtl		Realtek device
+ * @v addr		PCI configuration space address
+ * @v clear		Bits to clear
+ * @v set		Bits to set
+ */
+static void realtek_csi_modify ( struct realtek_nic *rtl, unsigned int addr,
+				 uint32_t clear, uint32_t set ) {
+	uint32_t value;
+
+	value = realtek_csi_read ( rtl, addr );
+	value &= ~clear;
+	value |= set;
+	realtek_csi_write ( rtl, addr, value );
+}
+
+/******************************************************************************
+ *
+ * RTL8125 hardware initialisation
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Detect RTL8125 chip version
+ *
+ * @v rtl		Realtek device
+ * @ret rc		Return status code
+ */
+static int realtek_detect_8125 ( struct realtek_nic *rtl ) {
+	const struct realtek_chip_version *chip;
+	uint32_t txconfig;
+	unsigned int xid;
+	unsigned int i;
+
+	/* Read chip ID from TxConfig register */
+	txconfig = readl ( rtl->regs + RTL_TCR );
+	if ( txconfig == 0xffffffff )
+		return -ENODEV;
+	xid = ( ( txconfig >> 20 ) & 0xfcf );
+
+	/* Search for matching chip version */
+	for ( i = 0 ; i < ( sizeof ( realtek_8125_versions ) /
+			    sizeof ( realtek_8125_versions[0] ) ) ; i++ ) {
+		chip = &realtek_8125_versions[i];
+		if ( ( xid & chip->mask ) == chip->value ) {
+			rtl->mac_ver = chip->version;
+			return 0;
+		}
+	}
+
+	return -ENODEV;
+}
+
+/**
+ * Read from MAC OCP register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @ret value		Data read
+ */
+static uint32_t realtek_mac_ocp_read ( struct realtek_nic *rtl,
+				       uint32_t reg ) {
+
+	/* OCP registers are 16-bit and must be 2-byte aligned */
+	if ( reg & 0xffff0001 )
+		return 0;
+
+	/* Initiate read */
+	writel ( ( reg << 15 ), rtl->regs + RTL_OCPDR );
+
+	/* Return register value */
+	return readl ( rtl->regs + RTL_OCPDR );
+}
+
+/**
+ * Write to MAC OCP register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @v data		Data to write
+ */
+static void realtek_mac_ocp_write ( struct realtek_nic *rtl, uint32_t reg,
+				    uint32_t data ) {
+
+	/* OCP registers are 16-bit and must be 2-byte aligned */
+	if ( reg & 0xffff0001 )
+		return;
+
+	/* Initiate write */
+	writel ( ( RTL_OCPAR_FLAG | ( reg << 15 ) | data ),
+		 rtl->regs + RTL_OCPDR );
+}
+
+/**
+ * Modify MAC OCP register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @v clear		Bits to clear
+ * @v set		Bits to set
+ */
+static void realtek_mac_ocp_modify ( struct realtek_nic *rtl, uint32_t reg,
+				     uint32_t clear, uint32_t set ) {
+	uint16_t data;
+
+	data = realtek_mac_ocp_read ( rtl, reg );
+	data &= ~clear;
+	data |= set;
+	realtek_mac_ocp_write ( rtl, reg, data );
+}
+
+/**
+ * Write to EPHY register
+ *
+ * @v rtl		Realtek device
+ * @v reg		Register address
+ * @v value		Value to write
+ */
+static void realtek_ephy_write ( struct realtek_nic *rtl, unsigned int reg,
+				 unsigned int value ) {
+	unsigned int i;
+
+	/* Initiate write */
+	writel ( ( RTL_EPHYAR_FLAG | ( value & RTL_EPHYAR_DATA_MASK ) |
+		   ( ( reg & RTL_EPHYAR_REG_MASK ) << RTL_EPHYAR_REG_SHIFT ) ),
+		 rtl->regs + RTL_EPHYAR );
+
+	/* Wait for write to complete */
+	for ( i = 0 ; i < RTL_MII_MAX_WAIT_US ; i++ ) {
+		if ( ! ( readl ( rtl->regs + RTL_EPHYAR ) & RTL_EPHYAR_FLAG ) )
+			return;
+		udelay ( 1 );
+	}
+
+	DBGC ( rtl, "REALTEK %p timed out waiting for EPHY write\n", rtl );
+}
+
+/**
+ * Initialise RTL8125 hardware
+ *
+ * @v rtl		Realtek device
+ */
+static void realtek_hw_start_8125 ( struct realtek_nic *rtl ) {
+	const struct realtek_ephy_init *ephy = NULL;
+	unsigned int count = 0;
+	unsigned int i;
+
+	/* Configure EPHY registers, as applicable */
+	switch ( rtl->mac_ver ) {
+	case 61:
+		ephy = realtek_8125a_ephy;
+		count = ( sizeof ( realtek_8125a_ephy ) /
+			  sizeof ( realtek_8125a_ephy[0] ) );
+		break;
+	case 63:
+		ephy = realtek_8125b_ephy;
+		count = ( sizeof ( realtek_8125b_ephy ) /
+			  sizeof ( realtek_8125b_ephy[0] ) );
+		break;
+	default:
+		break;
+	}
+	for ( i = 0 ; i < count ; i++ )
+		realtek_ephy_write ( rtl, ephy[i].reg, ephy[i].value );
+
+	/* Disable L2/L3 power state */
+	writeb ( ( readb ( rtl->regs + RTL_CONFIG3 ) &
+		   ~RTL_CONFIG3_RDY_TO_L23 ), rtl->regs + RTL_CONFIG3 );
+
+	/* Configure common registers */
+	writew ( 0x221b, rtl->regs + 0x382 );
+	writel ( 0, rtl->regs + RTL_RSS_CTRL_8125 );
+	writew ( 0, rtl->regs + RTL_Q_NUM_CTRL_8125 );
+
+	/* Disable UPS */
+	realtek_mac_ocp_modify ( rtl, 0xd40a, 0x0010, 0x0000 );
+
+	/* Disable PCIe clock request */
+	writeb ( ( readb ( rtl->regs + RTL_CONFIG1 ) & ~0x10 ),
+		 rtl->regs + RTL_CONFIG1 );
+
+	realtek_mac_ocp_write ( rtl, 0xc140, 0xffff );
+	realtek_mac_ocp_write ( rtl, 0xc142, 0xffff );
+	realtek_mac_ocp_modify ( rtl, 0xd3e2, 0x0fff, 0x03a9 );
+	realtek_mac_ocp_modify ( rtl, 0xd3e4, 0x00ff, 0x0000 );
+	realtek_mac_ocp_modify ( rtl, 0xe860, 0x0000, 0x0080 );
+
+	/* Disable new TX descriptor format */
+	realtek_mac_ocp_modify ( rtl, 0xeb58, 0x0001, 0x0000 );
+
+	/* Disable ZRXDC timeout reporting */
+	if ( rtl->mac_ver == 70 )
+		writeb ( ( readb ( rtl->regs + 0xd8 ) & ~0x02 ),
+			 rtl->regs + 0xd8 );
+
+	/* Configure descriptor ring behaviour */
+	if ( rtl->mac_ver == 70 ) {
+		realtek_mac_ocp_modify ( rtl, 0xe614, 0x0700, 0x0400 );
+	} else if ( rtl->mac_ver == 63 ) {
+		realtek_mac_ocp_modify ( rtl, 0xe614, 0x0700, 0x0200 );
+		realtek_mac_ocp_modify ( rtl, 0xe63e, 0x0c30, 0x0000 );
+	} else {
+		realtek_mac_ocp_modify ( rtl, 0xe614, 0x0700, 0x0300 );
+		realtek_mac_ocp_modify ( rtl, 0xe63e, 0x0c30, 0x0020 );
+	}
+
+	realtek_mac_ocp_modify ( rtl, 0xc0b4, 0x0000, 0x000c );
+	realtek_mac_ocp_modify ( rtl, 0xeb6a, 0x00ff, 0x0033 );
+	realtek_mac_ocp_modify ( rtl, 0xeb50, 0x03e0, 0x0040 );
+	realtek_mac_ocp_modify ( rtl, 0xe056, 0x00f0, 0x0000 );
+	realtek_mac_ocp_modify ( rtl, 0xe040, 0x1000, 0x0000 );
+	realtek_mac_ocp_modify ( rtl, 0xea1c, 0x0003, 0x0001 );
+	if ( rtl->mac_ver == 70 )
+		realtek_mac_ocp_modify ( rtl, 0xea1c, 0x0300, 0x0000 );
+	else
+		realtek_mac_ocp_modify ( rtl, 0xea1c, 0x0004, 0x0000 );
+	realtek_mac_ocp_modify ( rtl, 0xe0c0, 0x4f0f, 0x4403 );
+	realtek_mac_ocp_modify ( rtl, 0xe052, 0x0080, 0x0068 );
+	realtek_mac_ocp_modify ( rtl, 0xd430, 0x0fff, 0x047f );
+
+	realtek_mac_ocp_modify ( rtl, 0xea1c, 0x0004, 0x0000 );
+	realtek_mac_ocp_modify ( rtl, 0xeb54, 0x0000, 0x0001 );
+	udelay ( 1 );
+	realtek_mac_ocp_modify ( rtl, 0xeb54, 0x0001, 0x0000 );
+	writew ( ( readw ( rtl->regs + 0x1880 ) & ~0x0030 ),
+		 rtl->regs + 0x1880 );
+
+	realtek_mac_ocp_write ( rtl, 0xe098, 0xc302 );
+
+	/* Wait for MAC to complete initialisation */
+	for ( i = 0 ; i < 1000 ; i++ ) {
+		if ( realtek_mac_ocp_read ( rtl, 0xe00e ) & ( 1 << 13 ) )
+			break;
+		udelay ( 10 );
+	}
+
+	/* Disable RX descriptor gate */
+	writel ( ( readl ( rtl->regs + RTL_MISC ) &
+		   ~RTL_MISC_RXDV_DIS ), rtl->regs + RTL_MISC );
+}
+
+/******************************************************************************
+ *
+ * RTL8126 hardware initialisation
+ *
+ ******************************************************************************
+ */
+
+/**
+ * Detect RTL8126 chip version
+ *
+ * @v rtl		Realtek device
+ * @ret rc		Return status code
+ */
+static int realtek_detect_8126 ( struct realtek_nic *rtl ) {
+	uint32_t txconfig;
+	unsigned int icverid;
+
+	/* Read chip ID from TxConfig register */
+	txconfig = readl ( rtl->regs + RTL_TCR );
+	if ( txconfig == 0xffffffff )
+		return -ENODEV;
+
+	/* Detect RTL8126 */
+	if ( ( txconfig & 0x7c800000 ) != 0x64800000 )
+		return -ENODEV;
+
+	/* Determine PHY configuration method from the IC version ID */
+	icverid = ( txconfig & 0x00700000 ) >> 20;
+	switch ( icverid ) {
+	case 0:
+		rtl->mcfg = 1;
+		break;
+	case 1:
+		rtl->mcfg = 2;
+		break;
+	case 2:
+		rtl->mcfg = 3;
+		break;
+	default:
+		rtl->mcfg = 3;
+		break;
+	}
+
+	rtl->mac_ver = 70;
+	return 0;
+}
+
+/**
+ * Configure RTL8126 PHY
+ *
+ * @v rtl		Realtek device
+ */
+static void realtek_hw_phy_config_8126 ( struct realtek_nic *rtl ) {
+	const struct realtek_phy_ocp_init *phy = NULL;
+	unsigned int count = 0;
+	unsigned int i;
+	int mcu_version;
+	unsigned int mcu_expected;
+
+	/* Check PHY MCU firmware version */
+	switch ( rtl->mcfg ) {
+	case 1:
+		mcu_expected = RTL_MCU_VER_8126A_1;
+		break;
+	case 2:
+		mcu_expected = RTL_MCU_VER_8126A_2;
+		break;
+	case 3:
+		mcu_expected = RTL_MCU_VER_8126A_3;
+		break;
+	default:
+		mcu_expected = 0;
+		break;
+	}
+	if ( mcu_expected != 0 ) {
+		realtek_gphy_ocp_write ( rtl, 0xa436, 0x801e );
+		mcu_version = realtek_gphy_ocp_read ( rtl, 0xa438 );
+		if ( mcu_version < 0 ) {
+			DBGC ( rtl, "REALTEK %p could not read PHY MCU firmware "
+			       "version\n", rtl );
+		} else if ( ( unsigned int ) mcu_version != mcu_expected ) {
+			DBGC ( rtl, "REALTEK %p PHY MCU firmware version %#04x "
+			       "does not match expected %#04x\n", rtl,
+			       mcu_version, mcu_expected );
+		}
+	}
+
+	/* Configure GPHY OCP registers, as applicable */
+	switch ( rtl->mcfg ) {
+	case 1:
+		phy = realtek_8126a_1_phy;
+		count = ( sizeof ( realtek_8126a_1_phy ) /
+			  sizeof ( realtek_8126a_1_phy[0] ) );
+		break;
+	case 2:
+		phy = realtek_8126a_2_phy;
+		count = ( sizeof ( realtek_8126a_2_phy ) /
+			  sizeof ( realtek_8126a_2_phy[0] ) );
+		break;
+	case 3:
+		phy = realtek_8126a_3_phy;
+		count = ( sizeof ( realtek_8126a_3_phy ) /
+			  sizeof ( realtek_8126a_3_phy[0] ) );
+		break;
+	default:
+		break;
+	}
+	for ( i = 0 ; i < count ; i++ ) {
+		if ( phy[i].write ) {
+			realtek_gphy_ocp_write ( rtl, phy[i].reg, phy[i].set );
+		} else {
+			realtek_gphy_ocp_modify ( rtl, phy[i].reg, phy[i].clear,
+						  phy[i].set );
+		}
+	}
+
+	/* Force legacy power management mode */
+	realtek_gphy_ocp_modify ( rtl, 0xa5b4, 0x8000, 0 );
+
+	/* Return to standard MII register page */
+	realtek_mii_write ( rtl, 0x1f, 0 );
+}
+
+/**
+ * Initialise RTL8126 hardware
+ *
+ * @v rtl		Realtek device
+ */
+static void realtek_hw_start_8126 ( struct realtek_nic *rtl ) {
+
+	/* Disable ZRXDC timeout reporting */
+	realtek_csi_modify ( rtl, 0x0890, 0x00000001, 0 );
+
+	/* Set default ASPM entry latency */
+	realtek_csi_modify ( rtl, 0x070c, 0xff000000, 0x27000000 );
+
+	/* Configure common registers */
+	realtek_hw_start_8125 ( rtl );
+
+	/* Configure PHY */
+	realtek_hw_phy_config_8126 ( rtl );
+}
+
+/******************************************************************************
+ *
  * MII interface
  *
  ******************************************************************************
@@ -165,11 +696,17 @@ static int realtek_fetch_mac_eeprom ( struct realtek_nic *rtl,
  * @ret value		Data read, or negative error
  */
 static int realtek_mii_read ( struct realtek_nic *rtl, unsigned int reg ) {
+	uint32_t addr;
 	uint16_t value;
 
 	/* Fail if PHYAR register is not present */
 	if ( ! rtl->have_phy_regs )
 		return -ENOTSUP;
+
+	if ( rtl->have_ocp ) {
+		addr = ( RTL_OCP_STD_PHY_BASE + ( 2 * reg ) );
+		return realtek_gphy_ocp_read ( rtl, addr );
+	}
 
 	if ( ! net_phy_read ( rtl->iface, REALTEK_PHY_ADDRESS, reg, &value ) )
 		return -ETIMEDOUT;
@@ -187,10 +724,17 @@ static int realtek_mii_read ( struct realtek_nic *rtl, unsigned int reg ) {
  */
 static int realtek_mii_write ( struct realtek_nic *rtl, unsigned int reg,
 			       unsigned int data ) {
+	uint32_t addr;
 
 	/* Fail if PHYAR register is not present */
 	if ( ! rtl->have_phy_regs )
 		return -ENOTSUP;
+
+	if ( rtl->have_ocp ) {
+		addr = ( RTL_OCP_STD_PHY_BASE + ( 2 * reg ) );
+		realtek_gphy_ocp_write ( rtl, addr, data );
+		return 0;
+	}
 
 	if ( ! net_phy_write ( rtl->iface, REALTEK_PHY_ADDRESS, reg, data ) )
 		return -ETIMEDOUT;
@@ -418,6 +962,21 @@ static int realtek_phy_reset ( struct realtek_nic *rtl ) {
  *
  ******************************************************************************
  */
+
+/**
+ * Check link state
+ *
+ * @v netdev		Network device
+ */
+/* memtest86+ adaptation: 2.5G parts use a larger BAR window. */
+static unsigned int realtek_bar_size ( uint16_t vendor, uint16_t device ) {
+
+	if ( vendor == 0x10ec &&
+	     ( device == 0x8125 || device == 0x8126 ) )
+		return RTL_BAR_SIZE_8125;
+
+	return RTL_BAR_SIZE;
+}
 
 /**
  * Check link state
@@ -671,10 +1230,28 @@ if ( netdev_rx_enabled(netdev) ) {
 		goto err_create_buffer;
 }
 
+	/* Initialise RTL8125/RTL8126 hardware, if applicable */
+	if ( rtl->have_ocp ) {
+		if ( rtl->mac_ver == 70 ) {
+			realtek_hw_start_8126 ( rtl );
+		} else {
+			realtek_hw_start_8125 ( rtl );
+		}
+if ( netdev_rx_enabled(netdev) ) {
+		/* memtest86+ adaptation: RMS filters frames above
+		 * RTL_RX_MAX_LEN; realtek_poll_rx() validates lengths too.
+		 */
+		writew ( RTL_RX_MAX_LEN, rtl->regs + RTL_RMS );
+}
+	}
+
 	/* memtest86+ adaptation: mask every interrupt source; the driver
 	 * polls, and a PCI 2.2 device cannot mask INTx through command
 	 * register bit 10, which is reserved there and reads as zero. */
-	writew ( 0, rtl->regs + RTL_IMR );
+	if ( rtl->have_ocp )
+		writel ( 0, rtl->regs + RTL_IMR_8125 );
+	else
+		writew ( 0, rtl->regs + RTL_IMR );
 
 	/* memtest86+ adaptation: leave the multicast hash empty and disable
 	 * accept-all-physical; keep broadcast and our own MAC. */
@@ -703,6 +1280,8 @@ if ( netdev_rx_enabled(netdev) ) {
 	rcr |= ( RTL_RCR_RXFTH_DEFAULT | RTL_RCR_RBLEN_DEFAULT |
 		 RTL_RCR_MXDMA_DEFAULT | RTL_RCR_WRAP | RTL_RCR_AB |
 		 RTL_RCR_AM | RTL_RCR_APM );
+	if ( rtl->have_ocp )
+		rcr |= ( RTL_RCR_FETCH_8125 | RTL_RCR_PAUSE_SLOT_8125 );
 	writel ( rcr, rtl->regs + RTL_RCR );
 
 	/* Fill receive ring */
@@ -809,7 +1388,11 @@ static int realtek_transmit ( struct net_device *netdev,
 		wmb();
 
 		/* Notify card that there are packets ready to transmit */
-		writeb ( RTL_TPPOLL_NPQ, rtl->regs + rtl->tppoll );
+		if ( rtl->have_ocp )
+			writew ( RTL_TPPOLL_8125_NPQ,
+				 rtl->regs + RTL_TPPOLL_8125 );
+		else
+			writeb ( RTL_TPPOLL_NPQ, rtl->regs + rtl->tppoll );
 	}
 
 	DBGC2 ( rtl, "REALTEK %p TX %d is [%lx,%lx)\n",
@@ -972,13 +1555,20 @@ static void realtek_poll_rx ( struct net_device *netdev ) {
  */
 static void realtek_poll ( struct net_device *netdev ) {
 	struct realtek_nic *rtl = netdev->priv;
-	uint16_t isr;
+	uint32_t isr;
 
 	/* Check for and acknowledge interrupts */
-	isr = readw ( rtl->regs + RTL_ISR );
-	if ( ! isr )
-		return;
-	writew ( isr, rtl->regs + RTL_ISR );
+	if ( rtl->have_ocp ) {
+		isr = readl ( rtl->regs + RTL_ISR_8125 );
+		if ( ! isr )
+			return;
+		writel ( isr, rtl->regs + RTL_ISR_8125 );
+	} else {
+		isr = readw ( rtl->regs + RTL_ISR );
+		if ( ! isr )
+			return;
+		writew ( isr, rtl->regs + RTL_ISR );
+	}
 
 	bool rx_poll = netdev_rx_poll_due ( netdev );
 
@@ -1010,12 +1600,15 @@ if ( rx_poll ) {
  */
 static void realtek_irq ( struct net_device *netdev, int enable ) {
 	struct realtek_nic *rtl = netdev->priv;
-	uint16_t imr;
+	uint32_t imr;
 
 	/* Set interrupt mask */
 	imr = ( enable ? ( RTL_IRQ_PUN_LINKCHG | RTL_IRQ_TER | RTL_IRQ_TOK |
 			   RTL_IRQ_RER | RTL_IRQ_ROK ) : 0 );
-	writew ( imr, rtl->regs + RTL_IMR );
+	if ( rtl->have_ocp )
+		writel ( imr, rtl->regs + RTL_IMR_8125 );
+	else
+		writew ( imr, rtl->regs + RTL_IMR );
 }
 
 /** Realtek network device operations */
@@ -1045,6 +1638,16 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 	uint16_t check_rms;
 	uint16_t cpcr;
 	uint16_t check_cpcr;
+
+	/* Detect RTL8125/RTL8126 */
+	if ( ( realtek_detect_8126 ( rtl ) == 0 ) ||
+	     ( realtek_detect_8125 ( rtl ) == 0 ) ) {
+		rtl->have_phy_regs = 1;
+		rtl->have_ocp = 1;
+		rtl->tppoll = RTL_TPPOLL_8125;
+		dma_set_mask_64bit ( rtl->dma );
+		return;
+	}
 
 	/* The RX Packet Maximum Size register is present only on
 	 * 8169.  Try to set to our intended MTU.
@@ -1116,6 +1719,7 @@ static int realtek_probe ( struct pci_device *pci ) {
 	netdev->dev = &pci->dev;
 	memset ( rtl, 0, sizeof ( *rtl ) );
 	rtl->iface = pci->iface;
+	rtl->pci = pci;
 	realtek_init_ring ( &rtl->tx, RTL_NUM_TX_DESC, RTL_TNPDS );
 	realtek_init_ring ( &rtl->rx, RTL_NUM_RX_DESC, RTL_RDSAR );
 
@@ -1123,7 +1727,7 @@ static int realtek_probe ( struct pci_device *pci ) {
 	adjust_pci_device ( pci );
 
 	/* Map registers */
-	rtl->regs = pci_ioremap ( pci, pci->membase, RTL_BAR_SIZE );
+	rtl->regs = pci_ioremap ( pci, pci->membase, realtek_bar_size ( pci->vendor, pci->device ) );
 	if ( ! rtl->regs ) {
 		rc = -ENODEV;
 		goto err_ioremap;
@@ -1141,10 +1745,21 @@ static int realtek_probe ( struct pci_device *pci ) {
 	/* Detect device type */
 	realtek_detect ( rtl );
 
-	/* Fetch MAC address from ID register, falling back to EEPROM */
-	for ( i = 0 ; i < ETH_ALEN ; i++ )
-		netdev->hw_addr[i] = readb ( rtl->regs + RTL_IDR0 + i );
+	/* Fetch MAC address from the backup or ID register */
+	for ( i = 0 ; i < ETH_ALEN ; i++ ) {
+		if ( rtl->have_ocp ) {
+			netdev->hw_addr[i] =
+				readb ( rtl->regs + RTL_MAC0_BKP + i );
+		} else {
+			netdev->hw_addr[i] =
+				readb ( rtl->regs + RTL_IDR0 + i );
+		}
+	}
 	if ( ! is_valid_ether_addr ( netdev->hw_addr ) ) {
+		if ( rtl->have_ocp ) {
+			rc = -ENODEV;
+			goto err_nvs_read;
+		}
 		if ( ( rc = realtek_init_eeprom ( rtl ) ) != 0 )
 			goto err_nvs_read;
 		if ( ( rc = realtek_fetch_mac_eeprom ( rtl,
@@ -1153,6 +1768,17 @@ static int realtek_probe ( struct pci_device *pci ) {
 	}
 
 	/* memtest86+ adaptation: MII access uses direct helpers. */
+
+	/* Initialise RTL8125/RTL8126 hardware, if applicable */
+	if ( rtl->have_ocp ) {
+		if ( rtl->mac_ver == 70 ) {
+			realtek_hw_start_8126 ( rtl );
+		} else {
+			realtek_hw_start_8125 ( rtl );
+		}
+	}
+
+	/* Reset PHY */
 	if ( ( rc = realtek_phy_reset ( rtl ) ) != 0 )
 		goto err_phy_reset;
 
@@ -1206,6 +1832,8 @@ static struct pci_device_id realtek_nics[] = {
 	PCI_ROM ( 0x021b, 0x8139, "hne300",	"Compaq HNE-300", 0 ),
 	PCI_ROM ( 0x02ac, 0x1012, "s1012",	"SpeedStream 1012", 0 ),
 	PCI_ROM ( 0x0357, 0x000a, "ttpmon",	"TTTech TTP-Monitoring", 0 ),
+	PCI_ROM ( 0x10ec, 0x8125, "rtl8125",	"RTL8125 2.5Gbps", 0 ),
+	PCI_ROM ( 0x10ec, 0x8126, "rtl8126",	"RTL8126 5Gbps", 0 ),
 	PCI_ROM ( 0x10ec, 0x8129, "rtl8129",	"RTL-8129", 0 ),
 	PCI_ROM ( 0x10ec, 0x8136, "rtl8136",	"RTL8101E/RTL8102E", 0 ),
 	PCI_ROM ( 0x10ec, 0x8138, "rtl8138",	"RT8139 (B/C)", 0 ),

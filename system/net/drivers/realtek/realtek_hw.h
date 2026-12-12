@@ -17,9 +17,11 @@ FILE_SECBOOT ( PERMITTED );
 #include <ipxe/mii.h>
 
 struct net_interface;
+struct pci_device;
 
 /** PCI memory BAR size */
 #define RTL_BAR_SIZE 0x100
+#define RTL_BAR_SIZE_8125 0x4808
 
 /** A packet descriptor */
 struct realtek_descriptor {
@@ -124,9 +126,13 @@ enum realtek_legacy_status {
 /** Transmit Priority Polling Register (byte, 8169 only) */
 #define RTL_TPPOLL_8169 0x38
 #define RTL_TPPOLL_NPQ		0x40	/**< Normal Priority Queue Polling */
+#define RTL_TPPOLL_8125		0x90
+#define RTL_TPPOLL_8125_NPQ	0x0001
 
 /** Interrupt Mask Register (word) */
 #define RTL_IMR 0x3c
+#define RTL_IMR_8125 0x38
+#define RTL_ISR_8125 0x3c
 #define RTL_IRQ_PUN_LINKCHG	0x0020	/**< Packet underrun / link change */
 #define RTL_IRQ_TER		0x0008	/**< Transmit error */
 #define RTL_IRQ_TOK		0x0004	/**< Transmit OK */
@@ -154,6 +160,8 @@ enum realtek_legacy_status {
 #define RTL_RCR_MXDMA(x)	( (x) << 8 ) /**< Max DMA burst size */
 #define RTL_RCR_MXDMA_MASK	RTL_RCR_MXDMA ( 0x7 )
 #define RTL_RCR_MXDMA_DEFAULT	RTL_RCR_MXDMA ( 0x7 /* Unlimited */ )
+#define RTL_RCR_FETCH_8125	( 8 << 27 )
+#define RTL_RCR_PAUSE_SLOT_8125	( 1 << 11 )
 #define RTL_RCR_WRAP		0x00000080UL /**< Overrun receive buffer */
 #define RTL_RCR_9356SEL		0x00000040UL /**< EEPROM is a 93C56 */
 #define RTL_RCR_AB		0x00000008UL /**< Accept broadcast packets */
@@ -170,6 +178,8 @@ enum realtek_legacy_status {
 #define RTL_9346CR_EESK		0x04	/**< Clock */
 #define RTL_9346CR_EEDI		0x02	/**< Data in */
 #define RTL_9346CR_EEDO		0x01	/**< Data out */
+#define RTL_CONFIG3 0x54
+#define RTL_CONFIG3_RDY_TO_L23	0x02
 
 /** Word offset of ID code word within EEPROM */
 #define RTL_EEPROM_ID ( 0x00 / 2 )
@@ -230,8 +240,28 @@ enum realtek_legacy_status {
 
 /** Transmit Priority Polling Register (byte, 8139C+ only) */
 #define RTL_TPPOLL_8139CP 0xd9
-
 /** RX Packet Maximum Size Register (word) */
+#define RTL_EPHYAR 0x80
+#define RTL_EPHYAR_FLAG	0x80000000UL
+#define RTL_EPHYAR_REG_SHIFT	16
+#define RTL_EPHYAR_REG_MASK	0x1f
+#define RTL_EPHYAR_DATA_MASK	0xffff
+#define RTL_OCPDR 0xb0
+#define RTL_OCPAR_FLAG	0x80000000UL
+#define RTL_GPHY_OCP 0xb8
+#define RTL_OCP_STD_PHY_BASE 0xa400
+#define RTL_CSIDR 0x64
+#define RTL_CSIAR 0x68
+#define RTL_CSIAR_FLAG	0x80000000UL
+#define RTL_CSIAR_BYTE_ENABLE	0x0000f000UL
+#define RTL_CSIAR_ADDR_MASK	0x00000fffUL
+#define RTL_GPHY_OCP_MAX_WAIT_US 20000
+#define RTL_MCU_VER_8126A_1 0x0023
+#define RTL_MCU_VER_8126A_2 0x0033
+#define RTL_MCU_VER_8126A_3 0x0060
+#define RTL_RSS_CTRL_8125 0x4500
+#define RTL_Q_NUM_CTRL_8125 0x4800
+#define RTL_MAC0_BKP 0x19e0
 #define RTL_RMS 0xda
 
 /** C+ Command Register (word) */
@@ -292,8 +322,26 @@ struct realtek_rx_buffer {
 	/** Offset within buffer */
 	unsigned int offset;
 };
-
 /** A Realtek network card */
+struct realtek_ephy_init {
+	uint16_t reg;
+	uint16_t mask;
+	uint16_t value;
+};
+struct realtek_chip_version {
+	uint16_t mask;
+	uint16_t value;
+	uint8_t version;
+};
+/* memtest86+ adaptation: compact PHY init records. */
+struct realtek_phy_ocp_init {
+	uint16_t reg;
+	uint16_t clear;
+	uint16_t set;
+	uint8_t write;
+} __attribute__ (( packed ));
+_Static_assert(sizeof(struct realtek_phy_ocp_init) == 7,
+	       "realtek PHY init record size");
 struct realtek_nic {
 	/** Registers */
 	void *regs;
@@ -315,6 +363,15 @@ struct realtek_nic {
 	int legacy;
 	/** PHYAR and PHYSTATUS registers are present */
 	int have_phy_regs;
+	/** OCP access is available */
+	int have_ocp;
+	/** MAC version */
+	unsigned int mac_ver;
+	/** MAC configuration */
+	unsigned int mcfg;
+	/** PCI device */
+	struct pci_device *pci;
+
 	/** TPPoll register offset */
 	unsigned int tppoll;
 
