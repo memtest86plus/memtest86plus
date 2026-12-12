@@ -122,6 +122,12 @@ enum realtek_legacy_status {
 /** Maximum time to wait for a reset, in milliseconds */
 #define RTL_RESET_MAX_WAIT_MS 100
 
+/** TX stall timeout
+ *
+ * Matches the kernel's default network watchdog timeout.
+ */
+#define RTL_STALL_TIMEOUT_MS 5000
+
 /** Current Address of Packet Read (word, 8139 only) */
 #define RTL_CAPR 0x38
 
@@ -400,6 +406,16 @@ struct realtek_nic {
 
 	/** TPPoll register offset */
 	unsigned int tppoll;
+
+	/* memtest86+ adaptation: polled TX stall watchdog. */
+	/** TX stall timer is armed */
+	int tx_stall_armed;
+	/** TX consumer index at the last stall sample */
+	unsigned int tx_stall_cons;
+	/** Time of the last stall sample */
+	uint64_t tx_stall_start;
+	/** Number of watchdog recoveries */
+	unsigned int recoveries;
 
 	/** Transmit descriptor ring */
 	struct realtek_ring tx;

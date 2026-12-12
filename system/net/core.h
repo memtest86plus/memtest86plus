@@ -221,7 +221,7 @@ size_t net_driver_budget(net_driver_t driver);
 
 /* Transmit copies the entire frame before returning success. */
 bool net_driver_transmit(net_interface_t *interface, const void *frame, size_t length);
-void net_driver_poll(net_interface_t *interface);
+bool net_driver_poll(net_interface_t *interface);
 void net_driver_diag(net_interface_t *interface);
 bool net_driver_start(net_interface_t *interface);
 bool net_driver_stop(net_interface_t *interface);

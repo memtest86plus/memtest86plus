@@ -105,14 +105,44 @@ void bnxt_memtest_diag(net_interface_t *interface, netdrv_memtest_state_t *s)
     bnxt_diag(interface, s->netdev->priv);
 }
 
+static void bnxt_memtest_recovery_cleanup(netdrv_memtest_state_t *s,
+                                          bool recovery, u16 old_prod,
+                                          u16 old_cons)
+{
+    struct bnxt *bp = s->netdev->priv;
+
+    if (recovery || (bp->tx.prod_id == 0 && bp->tx.cons_id == 0 &&
+                     (old_prod != 0 || old_cons != 0))) {
+        netdev_tx_reset(s->netdev);
+        memset(bp->tx.iob, 0, sizeof(bp->tx.iob));
+        bp->tx.prod_id = 0;
+        bp->tx.cons_id = 0;
+    }
+    if (recovery && bp->er.fw_health_status != FW_STATUS_REG_CODE_READY) {
+        s->failed = true;
+    }
+}
+
 void bnxt_memtest_poll(netdrv_memtest_state_t *s)
 {
+    struct bnxt *bp = s->netdev->priv;
+    bool recovery = bp->er.er_rst_on || bp->er.er_initiate;
+    u16 old_prod = bp->tx.prod_id;
+    u16 old_cons = bp->tx.cons_id;
+
     bnxt_poll(s->netdev);
+    bnxt_memtest_recovery_cleanup(s, recovery, old_prod, old_cons);
+}
+
+static int bnxt_memtest_xmit(struct net_device *netdev, struct io_buffer *iobuf)
+{
+    int rc = bnxt_tx(netdev, iobuf);
+    return rc == -EBUSY ? -EIO : rc;
 }
 
 bool bnxt_memtest_transmit(netdrv_memtest_state_t *s, const void *frame, size_t length)
 {
-    return net_memtest_transmit_frame(s->netdev, frame, length, NET_MEMTEST_TX_NONE, bnxt_tx);
+    return net_memtest_transmit_frame(s->netdev, frame, length, NET_MEMTEST_TX_NONE, bnxt_memtest_xmit);
 }
 
 bool bnxt_memtest_pending(netdrv_memtest_state_t *s)

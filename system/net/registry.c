@@ -125,21 +125,24 @@ bool net_driver_transmit(net_interface_t *n, const void *frame, size_t length)
 #define NET_DRIVER_POLL(cfg, prefix) \
     case NET_DRIVER_##cfg: \
         prefix##_memtest_poll(s); \
-        break;
+        return !s->failed;
 
-void net_driver_poll(net_interface_t *n)
+bool net_driver_poll(net_interface_t *n)
 {
     ipxe_compat_enter(n);
     netdrv_memtest_state_t *s = netdrv_memtest_state(n);
     if (!s || !s->active || !s->netdev) {
-        return;
+        return true;
+    }
+    if (s->failed) {
+        return false;
     }
     switch (n->resources.controller.driver) {
     NET_DRIVER_LIST(NET_DRIVER_POLL)
     default:
         break;
     }
-    (void)n;
+    return true;
 }
 
 #define NET_DRIVER_STOP(cfg, prefix) \

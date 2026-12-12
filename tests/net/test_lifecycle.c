@@ -121,13 +121,12 @@ bool net_driver_start(net_interface_t *n)
     starts++;
     return true;
 }
-void net_driver_poll(net_interface_t *n)
+bool net_driver_poll(net_interface_t *n)
 {
+    (void)n;
     polls++;
     net_poll(runtime()->owner);
-    if (poll_fails) {
-        n->state = NET_FAILED;
-    }
+    return !poll_fails;
 }
 void net_driver_diag(net_interface_t *n)
 {

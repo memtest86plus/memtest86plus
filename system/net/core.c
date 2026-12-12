@@ -937,13 +937,17 @@ static void service(net_runtime_t *r)
         if (n->state != NET_RUNNING) {
             continue;
         }
-        net_driver_poll(n);
+        bool polled = net_driver_poll(n);
         if (!net_runtime_guard_ok(r) || !net_guard_ok(n)) {
             if (__atomic_load_n(&r->guard_failed, __ATOMIC_ACQUIRE)) {
                 return;
             }
             net_guard_fail(r, "interface arena");
             return;
+        }
+        if (!polled) {
+            n->state = NET_FAILED;
+            continue;
         }
         uint64_t now = net_now();
         net_link_event_poll(n, now);

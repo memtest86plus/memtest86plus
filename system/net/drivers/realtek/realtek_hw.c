@@ -49,6 +49,7 @@ FILE_SECBOOT ( PERMITTED );
 static int realtek_mii_read ( struct realtek_nic *rtl, unsigned int reg );
 static int realtek_mii_write ( struct realtek_nic *rtl, unsigned int reg,
 			       unsigned int data );
+static bool realtek_detect ( struct realtek_nic *rtl );
 
 /** @file
  *
@@ -1335,8 +1336,10 @@ static void realtek_destroy_buffer ( struct realtek_nic *rtl ) {
 	writel ( 0, rtl->regs + RTL_RBSTART );
 
 	/* Free buffer */
-	dma_free ( &rxbuf->map, rxbuf->data, len );
-	rxbuf->data = NULL;
+	if ( rxbuf->data ) {
+		dma_free ( &rxbuf->map, rxbuf->data, len );
+		rxbuf->data = NULL;
+	}
 	rxbuf->offset = 0;
 }
 
@@ -1397,9 +1400,12 @@ static void realtek_destroy_ring ( struct realtek_nic *rtl,
 	writel ( 0, rtl->regs + ring->reg );
 	writel ( 0, rtl->regs + ring->reg + 4 );
 
-	/* Free descriptor ring */
-	dma_free ( &ring->map, ring->desc, ring->len );
-	ring->desc = NULL;
+	/* Free descriptor ring (close may be reached twice after a failed
+	 * recovery, before the interface is stopped). */
+	if ( ring->desc ) {
+		dma_free ( &ring->map, ring->desc, ring->len );
+		ring->desc = NULL;
+	}
 }
 
 /**
@@ -1825,6 +1831,78 @@ static void realtek_poll_rx ( struct net_device *netdev ) {
 }
 
 /**
+ * Recover from a wedged TX ring
+ *
+ * @v netdev		Network device
+ * @ret success		Device was reopened
+ */
+/* memtest86+ adaptation: Linux handles this via ndo_tx_timeout() and
+ * rtl_reset_work(); this is the polled equivalent. */
+static bool realtek_recover ( struct net_device *netdev ) {
+	struct realtek_nic *rtl = netdev->priv;
+
+	netdev_tx_reset ( netdev );
+	realtek_close ( netdev );
+	if ( realtek_reset ( rtl ) != 0 ) {
+		netdev_link_down ( netdev );
+		return false;
+	}
+	/* Rerun probe-time detection so the chip configuration is restored
+	 * after the reset, as rtl_hw_start() does in Linux. */
+	rtl->legacy = 0;
+	rtl->have_phy_regs = 0;
+	rtl->have_ocp = 0;
+	rtl->ocp_base = 0;
+	rtl->mac_ver = 0;
+	rtl->mcfg = 0;
+	rtl->tppoll = 0;
+	if ( ! realtek_detect ( rtl ) ) {
+		netdev_link_down ( netdev );
+		return false;
+	}
+	if ( realtek_open ( netdev ) != 0 ) {
+		netdev_link_down ( netdev );
+		return false;
+	}
+	rtl->recoveries++;
+	rtl->tx_stall_armed = 0;
+	return true;
+}
+
+/**
+ * Check for a stalled TX ring
+ *
+ * @v netdev		Network device
+ */
+/* memtest86+ adaptation: there is no netdev watchdog in this environment. */
+static void realtek_check_stall ( struct net_device *netdev ) {
+	struct realtek_nic *rtl = netdev->priv;
+	uint64_t now;
+
+	/* Ignore idle rings, legacy mode and links that are down. */
+	if ( rtl->legacy || ! netdev_link_ok ( netdev ) ||
+	     ( rtl->tx.prod == rtl->tx.cons ) ) {
+		rtl->tx_stall_armed = 0;
+		return;
+	}
+
+	now = net_now();
+	if ( ( ! rtl->tx_stall_armed ) ||
+	     ( rtl->tx.cons != rtl->tx_stall_cons ) ) {
+		rtl->tx_stall_armed = 1;
+		rtl->tx_stall_cons = rtl->tx.cons;
+		rtl->tx_stall_start = now;
+		return;
+	}
+	if ( ! net_expired ( now, net_deadline ( rtl->tx_stall_start,
+						RTL_STALL_TIMEOUT_MS ) ) )
+		return;
+
+	rtl->tx_stall_armed = 0;
+	realtek_recover ( netdev );
+}
+
+/**
  * Poll for completed and received packets
  *
  * @v netdev		Network device
@@ -1859,6 +1937,9 @@ if ( rx_poll ) {
 	/* Refill RX ring */
 	realtek_refill_rx ( rtl );
 }
+
+	/* Recover a TX ring that has stopped making progress. */
+	realtek_check_stall ( netdev );
 }
 
 /* memtest86+ adaptation: no movable code pointers in permanent netdev state. */
@@ -1939,8 +2020,9 @@ static void realtek_init_8169 ( struct realtek_nic *rtl, uint32_t xid,
  * Detect device type
  *
  * @v rtl		Realtek device
+ * @ret detected	Device responded to the probe
  */
-static void realtek_detect ( struct realtek_nic *rtl ) {
+static bool realtek_detect ( struct realtek_nic *rtl ) {
 	uint16_t rms;
 	uint16_t check_rms;
 	uint16_t cpcr;
@@ -1961,7 +2043,7 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 		rtl->ocp_base = RTL_OCP_STD_PHY_BASE;
 		rtl->tppoll = RTL_TPPOLL_8125;
 		dma_set_mask_64bit ( rtl->dma );
-		return;
+		return true;
 	}
 
 	/* Identify 8169 variants from TxConfig */
@@ -1995,6 +2077,13 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 	writew ( cpcr, rtl->regs + RTL_CPCR );
 	check_cpcr = readw ( rtl->regs + RTL_CPCR );
 
+	/* A controller that returns all ones from TxConfig is not responding
+	 * and would otherwise look like a legacy 8139. */
+	if ( tcr == 0xffffffffUL ) {
+		DBGC ( rtl, "REALTEK %p is not responding\n", rtl );
+		return false;
+	}
+
 	/* Detect device type */
 	if ( ( check_rms == rms ) || is_8169 ) {
 		DBGC ( rtl, "REALTEK %p appears to be an RTL8169\n", rtl );
@@ -2014,6 +2103,7 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 			rtl->legacy = 1;
 		}
 	}
+	return true;
 }
 
 /**
@@ -2064,7 +2154,10 @@ static int realtek_probe ( struct pci_device *pci ) {
 		goto err_reset;
 
 	/* Detect device type */
-	realtek_detect ( rtl );
+	if ( ! realtek_detect ( rtl ) ) {
+		rc = -ENODEV;
+		goto err_reset;
+	}
 
 	/* Fetch MAC address from the backup or ID register */
 	for ( i = 0 ; i < ETH_ALEN ; i++ ) {

@@ -275,5 +275,30 @@ int main(void)
     assert(n.diag[15] == 0xddeeff00);
     assert(n.diag[16] == 0x99aabbcc);
 
-    puts("bnxt: re-imported match, budget, allocation-failure handling and diagnostics passed");
+    /* Wrapper recovery cleanup resets stale compatibility TX state and reports
+     * a recovery that did not finish. */
+    memset(n.diag, 0, sizeof n.diag);
+    struct net_device recover_dev = {.priv = &bp};
+    netdrv_memtest_state_t recover_state = {.netdev = &recover_dev};
+    memset(&bp.tx.iob, 0, sizeof bp.tx.iob);
+    bp.tx.iob[0] = (struct io_buffer *)&recover_state;
+    bp.tx.prod_id = 0;
+    bp.tx.cons_id = 0;
+    bp.er.fw_health_status = 0;
+    bnxt_memtest_recovery_cleanup(&recover_state, true, 4, 2);
+    assert(recover_state.failed && bp.tx.iob[0] == NULL);
+
+    struct net_device xmit_dev;
+    memset(&xmit_dev, 0, sizeof xmit_dev);
+    memset(&bp, 0, sizeof bp);
+    xmit_dev.priv = &bp;
+    struct io_buffer xmit_iob;
+    memset(&xmit_iob, 0, sizeof xmit_iob);
+    bp.er.er_rst_on = 1;
+    assert(bnxt_memtest_xmit(&xmit_dev, &xmit_iob) == -EIO);
+    bp.er.er_rst_on = 0;
+    bp.tx.ring_cnt = 1;
+    assert(bnxt_memtest_xmit(&xmit_dev, &xmit_iob) == -ENOBUFS);
+
+    puts("bnxt: re-imported match, budget, allocation-failure handling, recovery wrapper and diagnostics passed");
 }

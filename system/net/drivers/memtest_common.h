@@ -16,6 +16,7 @@ typedef struct {
     struct pci_device pci;
     struct net_device *netdev;
     bool active;
+    bool failed;
 } netdrv_memtest_state_t;
 
 static inline netdrv_memtest_state_t *netdrv_memtest_state(net_interface_t *interface)

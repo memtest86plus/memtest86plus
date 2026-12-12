@@ -21,11 +21,11 @@ static uint16_t command, phy_regs[32];
 static uint32_t ocp_addr, ocp_data;
 static bool ocp_write;
 static unsigned received, delays;
-static uint64_t now;
+static uint64_t now_ms;
 
 uint64_t net_now(void)
 {
-    return now;
+    return now_ms;
 }
 
 uint8_t net_read8(uintptr_t a)
@@ -149,6 +149,7 @@ static net_interface_t init(bool is_legacy)
     command = 0;
     received = 0;
     delays = 0;
+    now_ms = 0;
     regs[0] = 2;
     regs[5] = 1;
     regs[RTL_PHYSTATUS] = RTL_PHYSTATUS_LINKSTS;
@@ -293,6 +294,25 @@ int main(void)
     /* The receive-path checks below need a dynamically resolved neighbour. */
     n.target.neighbor_static = false;
 
+    memset(n.diag, 0, sizeof n.diag);
+    realtek_memtest_diag(&n, netdrv_memtest_state(&n));
+    assert(n.diag[0] == 0x00000004);
+    assert(n.diag[1] == (0x4300u << 16));
+    assert(n.diag[2] == net_read32(0x10000 + RTL_TCR));
+    assert(n.diag[3] == net_read32(0x10000 + RTL_RCR));
+    assert(n.diag[4] == net_read16(0x10000 + RTL_PHYSTATUS));
+    assert(n.diag[10] == ((nic->tx.prod & 0xffff) |
+                          ((nic->tx.cons & 0xffff) << 16)));
+    assert(n.diag[11] == ((nic->rx.prod & 0xffff) |
+                          ((nic->rx.cons & 0xffff) << 16)));
+    assert(n.diag[14] == (net_read16(0x10000 + RTL_RMS) |
+                          ((uint32_t)net_read16(0x10000 + RTL_CPCR) << 16)));
+    assert(n.diag[15] == net_read32(0x10000 + RTL_MISC));
+    assert(n.diag[16] == (net_read8(0x10000 + RTL_CR) |
+                          ((uint32_t)net_read8(0x10000 + RTL_MSR) << 8) |
+                          ((uint32_t)net_read16(0x10000 + RTL_ISR) << 16)));
+    assert(n.diag[17] == 0);
+
     uint8_t frame[60] = {42};
     for (unsigned i = 0; i < RTL_NUM_TX_DESC; i++)
         assert(realtek_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
@@ -314,7 +334,7 @@ int main(void)
     nic->rx.desc[0].length = 64;
     nic->rx.desc[0].flags = RTL_DESC_FS | RTL_DESC_LS;
     net_write16(0x10000 + RTL_ISR, RTL_IRQ_ROK);
-    now += NET_RX_POLL_MS;
+    now_ms += NET_RX_POLL_MS;
     net_interface_t relocated = n;
     realtek_memtest_poll(netdrv_memtest_state(&relocated));
     assert(received == 1 && nic->rx.cons == 1 && (nic->rx.desc[0].flags & RTL_DESC_OWN));
@@ -355,6 +375,61 @@ int main(void)
     realtek_memtest_poll(netdrv_memtest_state(&n));
     assert(received == 3 && nic->rx.cons == 6 && (nic->rx.desc[1].flags & RTL_DESC_OWN));
 #endif
+
+    /* A TX ring that stops making progress is recovered after five seconds. */
+    now_ms = 1;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->tx_stall_armed);
+    now_ms += RTL_STALL_TIMEOUT_MS + 1;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->recoveries == 1);
+    assert(nic->tx.prod == nic->tx.cons);
+#if CONFIG_NET_RX
+    assert(nic->rx.prod == RTL_NUM_RX_DESC && nic->rx.cons == 0);
+#else
+    assert(nic->rx.prod == 0 && nic->rx.cons == 0);
+#endif
+    assert(nic->have_phy_regs && nic->tppoll == RTL_TPPOLL_8169);
+#if CONFIG_NET_RX
+    assert((net_read8(0x10000 + RTL_CR) & (RTL_CR_TE | RTL_CR_RE)) ==
+           (RTL_CR_TE | RTL_CR_RE));
+#else
+    assert((net_read8(0x10000 + RTL_CR) & RTL_CR_TE) &&
+           !(net_read8(0x10000 + RTL_CR) & RTL_CR_RE));
+#endif
+    memset(n.diag, 0, sizeof n.diag);
+    realtek_memtest_diag(&n, netdrv_memtest_state(&n));
+    assert(n.diag[17] == 1);
+
+    /* An idle ring must not trigger another recovery. */
+    now_ms += RTL_STALL_TIMEOUT_MS + 1;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->recoveries == 1);
+
+    /* A down link must not trigger recovery, even with pending TX. */
+    for (unsigned i = 0; i < RTL_NUM_TX_DESC; i++)
+        assert(realtek_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
+    regs[RTL_PHYSTATUS] = 0;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    now_ms += RTL_STALL_TIMEOUT_MS + 1;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->recoveries == 1);
+    regs[RTL_PHYSTATUS] = RTL_PHYSTATUS_LINKSTS;
+
+    /* A controller that stops responding must not be reopened or counted. */
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(!netdrv_memtest_state(&n)->failed);
+    for (unsigned i = 0; i < 4; i++)
+        regs[RTL_TCR + i] = 0xff;
+    now_ms += RTL_STALL_TIMEOUT_MS + 1;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->recoveries == 1);
+    assert(!n.link_up);
+    assert(netdrv_memtest_state(&n)->failed);
+    regs[RTL_TCR] = 0;
+    regs[RTL_TCR + 1] = 0;
+    regs[RTL_TCR + 2] = 0;
+    regs[RTL_TCR + 3] = 0;
 
     assert(realtek_memtest_stop(netdrv_memtest_state(&n)));
     assert(realtek_memtest_stop(netdrv_memtest_state(&n)));
@@ -425,7 +500,7 @@ int main(void)
     assert(realtek_memtest_start(&n) && (command & 4));
     s = netdrv_memtest_state(&n);
     nic = s->netdev->priv;
-    assert(nic->legacy);
+    assert(nic->legacy && !nic->tx.desc);
 
     assert(realtek_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
     assert(nic->tx.prod == 1 && nic->tx.cons == 0);
@@ -434,6 +509,7 @@ int main(void)
     uint32_t tsd = net_read32(0x10000 + RTL_TSD(0));
     net_write32(0x10000 + RTL_TSD(0), tsd | 0x2000);
     realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(!netdrv_memtest_state(&n)->failed);
     assert(nic->tx.cons == 0);
 
     tsd = net_read32(0x10000 + RTL_TSD(0));
