@@ -21,7 +21,8 @@ typedef enum {
     SIMD_AVX2,      // x86 256-bit
     SIMD_NEON,      // aarch64 128-bit
     SIMD_SVE,       // aarch64 scalable (reserved; no kernels yet)
-    SIMD_LASX       // loongarch 256-bit
+    SIMD_LASX,      // loongarch 256-bit
+    SIMD_VSX        // powerpc 128-bit
 } simd_tier_t;
 
 /**
@@ -51,6 +52,8 @@ static inline const char *simd_tier_name(void)
         return "SVE";
       case SIMD_LASX:
         return "LASX";
+      case SIMD_VSX:
+        return "VSX";
       default:
         return NULL;
     }
