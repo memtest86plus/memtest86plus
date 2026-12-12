@@ -3,7 +3,7 @@ CC ?= cc
 CFLAGS ?= -O1 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wshadow -fno-builtin -DNET_HOSTED -DCONFIG_NETWORKING=1 -include test_rx.h
 CPPFLAGS += -iquote ../../system/net -I../../system/net -I.
-TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog test_netconsole test_lifecycle
+TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog test_netconsole test_lifecycle test_terminal
 .PHONY: all check clean sanitize
 # Rebuild fixtures that include production source when those files change.
 $(TESTS): .generated/production.stamp
@@ -54,7 +54,10 @@ else
 DEAD_STRIP := -Wl,--gc-sections
 endif
 
-test_lifecycle: test_lifecycle.c ../../system/net/config.c ../../system/net/ethernet.c ../../system/net/netconsole.c ../../system/net/dma.c ../../lib/parse.c
+test_terminal: test_terminal.c ../../system/terminal.c ../../system/net/console.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(filter %.c,$^) -o $@
+
+test_lifecycle: test_lifecycle.c ../../system/net/config.c ../../system/net/ethernet.c ../../system/net/netconsole.c ../../system/net/dma.c ../../system/net/console.c ../../system/terminal.c ../../lib/parse.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I../../boot -I../../system -DARCH_BITS=64 -fno-builtin -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
 
 .generated/build_version.h: ../../app/version.h

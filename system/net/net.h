@@ -36,6 +36,7 @@ void net_config_invalid(void);
 bool net_log_enabled(void);
 void net_log_record(const char *record, size_t length);
 uint32_t net_flush(uint32_t timeout_ms);
+void net_screen_dirty(int first_row, int first_col, int last_row, int last_col);
 void net_init(void);
 void net_show_status(void);
 size_t net_info(net_info_t *out, size_t capacity);
@@ -76,6 +77,13 @@ static inline uint32_t net_flush(uint32_t ms)
 {
     (void)ms;
     return 0;
+}
+static inline void net_screen_dirty(int a, int b, int c, int d)
+{
+    (void)a;
+    (void)b;
+    (void)c;
+    (void)d;
 }
 static inline void net_init(void)
 {

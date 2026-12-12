@@ -53,6 +53,7 @@ typedef struct net_interface {
     uint8_t state, mac[MAC_ADDR_LEN];
     uint8_t neighbor[MAC_ADDR_LEN], arp_retries;
     uint8_t dirty[NET_DIRTY_ROWS];
+    uint8_t dirty_row;
     bool neighbor_valid;
     bool link_up;
     bool started;

@@ -173,6 +173,7 @@ struct serial_port {
 #define tty_error_redraw() \
     tty_send_region(10, 0, 23, 79);
 
+// Shared renderer lives in terminal.h; initialization and input remain UART-specific.
 #define tty_normal() \
     serial_echo_print(TTY_NORMAL);
 

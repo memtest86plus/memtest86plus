@@ -259,6 +259,7 @@ bool net_log_enabled(void)
 }
 #include "core.h"
 #include "netconsole.h"
+#include "console.h"
 #include "time.h"
 #include "../../lib/unistd.h"
 #include "../../lib/print.h"
@@ -316,6 +317,7 @@ void net_init(void)
         n->target.id = *target_identity(cfg, i);
         n->resources = prepared[i].resources;
         n->state = NET_PREPARED;
+        n->dirty_row = 0;
         r->interfaces[r->count++] = (uintptr_t)n;
         if (n->target.mode == NET_MODE_LOG) {
             net_queue_t *queue = net_arena_take(&n->arena, sizeof(net_queue_t), 16, &n->queue_offset);
@@ -504,6 +506,8 @@ static void service(net_runtime_t *r)
         }
         if (n->target.mode == NET_MODE_LOG) {
             net_queue_service(n);
+        } else {
+            net_console_service(n);
         }
     }
 }
@@ -646,6 +650,20 @@ void net_shutdown(void)
             n->started = false;
         } else if (n->state == NET_RUNNING) {
             n->state = NET_FAILED;
+        }
+    }
+}
+
+void net_screen_dirty(int first_row, int first_col, int last_row, int last_col)
+{
+    net_runtime_t *r = runtime();
+    if (!r) {
+        return;
+    }
+    for (unsigned i = 0; i < r->count; i++) {
+        net_interface_t *n = (net_interface_t *)r->interfaces[i];
+        if (n->state == NET_RUNNING && n->target.mode == NET_MODE_CONSOLE) {
+            net_console_dirty(n, first_row, first_col, last_row, last_col);
         }
     }
 }

@@ -6,6 +6,7 @@
 #include "../../system/heap.h"
 #include "../../system/vmem.h"
 #include "../../system/screen.h"
+#include "udp.h"
 vga_buffer_t shadow_buffer;
 
 void pci_config_write16(int bus, int dev, int func, int reg, uint16_t value)
@@ -103,9 +104,8 @@ bool net_driver_pending(net_interface_t *n)
     (void)n;
     return false;
 }
-bool net_udp_send(net_interface_t *n, const void *data, size_t length)
+static bool record_send(const void *data, size_t length)
 {
-    (void)n;
     if (blocked) {
         return false;
     }
@@ -118,6 +118,22 @@ bool net_udp_send(net_interface_t *n, const void *data, size_t length)
     last[length] = 0;
     sends++;
     return true;
+}
+bool net_udp_frame_begin(net_interface_t *n, net_udp_frame_t *frame)
+{
+    (void)n;
+    (void)frame;
+    return !blocked;
+}
+bool net_udp_frame_send(net_interface_t *n, net_udp_frame_t *frame, size_t length)
+{
+    (void)n;
+    return record_send(frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET, length);
+}
+bool net_udp_send(net_interface_t *n, const void *data, size_t length)
+{
+    (void)n;
+    return record_send(data, length);
 }
 int main(void)
 {

@@ -13,6 +13,7 @@
 #include "string.h"
 
 #include "screen.h"
+#include "net/net.h"
 
 //------------------------------------------------------------------------------
 // Private Types
@@ -57,6 +58,16 @@ static const rgb_value_t vga_pallete[16] = {
 static vga_buffer_t *vga_buffer = NULL;
 
 vga_buffer_t shadow_buffer;
+
+static inline uint16_t shadow_load(int row, int col)
+{
+    return __atomic_load_n(&shadow_buffer[row][col].value, __ATOMIC_RELAXED);
+}
+
+static inline void shadow_store(int row, int col, uint16_t value)
+{
+    __atomic_store_n(&shadow_buffer[row][col].value, value, __ATOMIC_RELAXED);
+}
 
 static int lfb_bytes_per_pixel = 0;
 
@@ -118,11 +129,11 @@ static void parse_cmd_line(uintptr_t cmd_line_addr, uint32_t cmd_line_size)
 
 static void vga_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
-    shadow_buffer[row][col].ch   = ch;
-    shadow_buffer[row][col].attr = attr;
+    uint16_t value = ch | (uint16_t)attr << 8;
+    shadow_store(row, col, value);
 
     if (vga_buffer) {
-        (*vga_buffer)[row][col].value = shadow_buffer[row][col].value;
+        (*vga_buffer)[row][col].value = value;
     }
 }
 
@@ -140,12 +151,11 @@ static int lfb_offset(int row, int col, int x, int y, int bpp)
 
 static void lfb8_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
-    if (shadow_buffer[row][col].ch   == ch &&
-        shadow_buffer[row][col].attr == attr)
+    uint16_t value = ch | (uint16_t)attr << 8;
+    if (shadow_load(row, col) == value) {
         return;
-
-    shadow_buffer[row][col].ch   = ch;
-    shadow_buffer[row][col].attr = attr;
+    }
+    shadow_store(row, col, value);
 
     uint8_t fg_colour = attr % 16;
     uint8_t bg_colour = attr / 16;
@@ -174,12 +184,11 @@ static void lfb8_put_char(int row, int col, uint8_t ch, uint8_t attr)
 
 static void lfb16_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
-    if (shadow_buffer[row][col].ch   == ch &&
-        shadow_buffer[row][col].attr == attr)
+    uint16_t value = ch | (uint16_t)attr << 8;
+    if (shadow_load(row, col) == value) {
         return;
-
-    shadow_buffer[row][col].ch   = ch;
-    shadow_buffer[row][col].attr = attr;
+    }
+    shadow_store(row, col, value);
 
     uint16_t fg_colour = lfb_pallete[attr % 16];
     uint16_t bg_colour = lfb_pallete[attr / 16];
@@ -209,12 +218,11 @@ static void lfb16_put_char(int row, int col, uint8_t ch, uint8_t attr)
 static void lfb24_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
 
-    if (shadow_buffer[row][col].ch   == ch &&
-        shadow_buffer[row][col].attr == attr)
+    uint16_t value = ch | (uint16_t)attr << 8;
+    if (shadow_load(row, col) == value) {
         return;
-
-    shadow_buffer[row][col].ch   = ch;
-    shadow_buffer[row][col].attr = attr;
+    }
+    shadow_store(row, col, value);
 
     uint32_t fg_colour = lfb_pallete[attr % 16];
     uint32_t bg_colour = lfb_pallete[attr / 16];
@@ -249,12 +257,11 @@ static void lfb24_put_char(int row, int col, uint8_t ch, uint8_t attr)
 
 static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
-    if (shadow_buffer[row][col].ch   == ch &&
-        shadow_buffer[row][col].attr == attr)
+    uint16_t value = ch | (uint16_t)attr << 8;
+    if (shadow_load(row, col) == value) {
         return;
-
-    shadow_buffer[row][col].ch   = ch;
-    shadow_buffer[row][col].attr = attr;
+    }
+    shadow_store(row, col, value);
 
     uint32_t fg_colour = lfb_pallete[attr % 16];
     uint32_t bg_colour = lfb_pallete[attr / 16];
@@ -281,7 +288,13 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
     }
 }
 
-static void (*put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+static void (*put_char_raw)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static void put_char(int row, int col, uint8_t ch, uint8_t attr)
+{
+    put_char_raw(row, col, ch, attr);
+    net_screen_dirty(row, col, row, col);
+}
 
 static void put_value(int row, int col, uint16_t value)
 {
@@ -310,16 +323,16 @@ void screen_init(void)
 
         if (lfb_depth <= 8) {
             lfb_bytes_per_pixel = 1;
-            put_char = lfb8_put_char;
+            put_char_raw = lfb8_put_char;
         } else if (lfb_depth <= 16) {
             lfb_bytes_per_pixel = 2;
-            put_char = lfb16_put_char;
+            put_char_raw = lfb16_put_char;
         } else if (lfb_depth <= 24) {
             lfb_bytes_per_pixel = 3;
-            put_char = lfb24_put_char;
+            put_char_raw = lfb24_put_char;
         } else {
             lfb_bytes_per_pixel = 4;
-            put_char = lfb32_put_char;
+            put_char_raw = lfb32_put_char;
         }
 
         lfb_base = screen_info->lfb_base;
@@ -443,7 +456,8 @@ void scroll_screen_region(int start_row, int start_col, int end_row, int end_col
     for (int row = start_row; row <= end_row; row++) {
         for (int col = start_col; col <= end_col; col++) {
             if (row < end_row) {
-                put_value(row, col, shadow_buffer[row + 1][col].value);
+                uint16_t value = shadow_load(row + 1, col);
+                put_char(row, col, value & 0xff, value >> 8);
             } else {
                 put_char(row, col, ' ', current_attr);
             }
@@ -461,7 +475,7 @@ void save_screen_region(int start_row, int start_col, int end_row, int end_col, 
         if (row >= SCREEN_HEIGHT) break;
         for (int col = start_col; col <= end_col; col++) {
             if (col >= SCREEN_WIDTH) break;
-            *dst++ = shadow_buffer[row][col].value;
+            *dst++ = shadow_load(row, col);
         }
     }
 }
@@ -486,5 +500,6 @@ void print_char(int row, int col, char ch)
     if (row < 0 || row >= SCREEN_HEIGHT) return;
     if (col < 0 || col >= SCREEN_WIDTH)  return;
 
-    put_char(row, col, ch, (current_attr & 0x0f) | (shadow_buffer[row][col].attr & 0xf0));
+    uint16_t value = shadow_load(row, col);
+    put_char(row, col, ch, (current_attr & 0x0f) | ((value >> 8) & 0xf0));
 }

@@ -13,6 +13,7 @@
 #include "memsize.h"
 #include "string.h"
 #include "serial.h"
+#include "terminal.h"
 #include "unistd.h"
 #include "vmem.h"
 
@@ -137,13 +138,10 @@ static void serial_echo_print(const char *p)
 
 static void tty_goto(int y, int x)
 {
-    static char s[3];
-
-    serial_echo_print("\x1b[");
-    serial_echo_print(itoa(y + 1, s));
-    serial_echo_print(";");
-    serial_echo_print(itoa(x + 1, s));
-    serial_echo_print("H");
+    char bytes[16];
+    size_t length=terminal_position(bytes,sizeof bytes,y,x);
+    bytes[length]=0;
+    serial_echo_print(bytes);
 }
 
 //------------------------------------------------------------------------------
@@ -268,7 +266,8 @@ void tty_send_region(int start_row, int start_col, int end_row, int end_col)
         pos = 0;
         for (int col = start_col; col <= end_col; col++) {
 
-            inverse = ((shadow_buffer[row][col].attr & 0x70) >> 4 != palette.background);
+            uint16_t value = __atomic_load_n(&shadow_buffer[row][col].value, __ATOMIC_RELAXED);
+            inverse = (((value >> 8) & 0x70) >> 4 != palette.background);
 
             if (cur_inverse != inverse) {
 
@@ -278,39 +277,12 @@ void tty_send_region(int start_row, int start_col, int end_row, int end_col)
                   pos = 0;
                 }
 
-                if (inverse) {
-                    tty_inverse();
-                } else {
-                    tty_normal();
-                }
+                serial_echo_print(terminal_inverse(inverse));
 
                 cur_inverse = inverse;
             }
 
-            /* Make sure only VT100 characters are sent. */
-            ch = shadow_buffer[row][col].ch;
-
-            switch (ch) {
-                case 32 ... 127:
-                    break;
-
-                case 0xB3:
-                    ch = '|';
-                    break;
-
-                case 0xC1:
-                case 0xC2:
-                case 0xC4:
-                    ch = '-';
-                    break;
-
-                case 0xF8:
-                    ch = '*';
-                    break;
-
-                default:
-                    ch = '?';
-            }
+            ch = terminal_character(value & 0xff);
 
             p[pos++] = ch;
         }

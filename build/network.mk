@@ -23,7 +23,7 @@ NET_OBJS :=
 
 ifeq ($(NETWORK),1)
   NET_OBJS += system/net/pci.o system/net/registry.o system/net/memory.o system/net/core.o system/net/config.o system/net/dma.o system/net/mmio.o \
-              system/net/ethernet.o system/net/arp.o system/net/ipv4.o system/net/udp.o system/net/netconsole.o
+              system/net/ethernet.o system/net/arp.o system/net/ipv4.o system/net/udp.o system/net/netconsole.o system/net/console.o
 endif
 INC_DIRS += -I. -I../../system/net
 CFLAGS += -include network_config.h

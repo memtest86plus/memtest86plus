@@ -59,6 +59,7 @@ SYS_OBJS = system/acpi.o \
            system/rtc.o \
            system/screen.o \
            system/serial.o \
+           system/terminal.o \
            system/smbios.o \
            system/spd.o \
            system/smp.o \
@@ -113,7 +114,7 @@ APP_OBJS = app/badram.o \
 
 OBJS = boot/startup.o boot/efisetup.o $(SYS_OBJS) $(IMC_OBJS) $(LIB_OBJS) $(TST_OBJS) $(APP_OBJS) $(NET_OBJS)
 
-$(OBJS): network_config.h
+$(OBJS): $(NET_CONFIG_DEPS)
 
 all: mt86plus
 
@@ -297,3 +298,7 @@ grub-memtest.iso: mt86plus  grub-esp.img
 		  -o ./grub-memtest.iso /EFI=./grub-iso/EFI
 
 grub-iso: grub-memtest.iso
+
+# Rebuild every output after a switch, even with coarse Make timestamps.
+# Keep this after the recipes so their first prerequisite ($<) is preserved.
+$(NET_CONFIG_IMAGES): $(filter network-config-changed,$(NET_CONFIG_DEPS))
