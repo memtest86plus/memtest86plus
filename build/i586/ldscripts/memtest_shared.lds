@@ -26,6 +26,7 @@ SECTIONS {
 	.rel.data    : { *(.rel.data   .rel.data.*) }
 	.rel.got     : { *(.rel.got    .rel.got.*) }
 	.rel.plt     : { *(.rel.plt    .rel.plt.*) }
+	.rel.dyn     : { *(.rel.dyn    .rel.dyn.*) }
 
 	/* Page-align the boundary between read-only and writable sections.
 	   PE SectionAlignment is 4096, so this ensures the split point

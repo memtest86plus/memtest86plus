@@ -37,6 +37,7 @@ SECTIONS {
 	.rela.data    : { *(.rela.data   .rela.data.*)   } :text
 	.rela.got     : { *(.rela.got    .rela.got.*)    } :text
 	.rela.plt     : { *(.rela.plt    .rela.plt.*)    } :text
+	.rela.dyn     : { *(.rela.dyn    .rela.dyn.*)    } :text
 
 	/* Page-align the boundary between read-only and writable sections.
 	   PE SectionAlignment is 4096, so this ensures the split point

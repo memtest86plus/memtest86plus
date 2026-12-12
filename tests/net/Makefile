@@ -3,7 +3,7 @@ CC ?= cc
 CFLAGS ?= -O1 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wshadow -fno-builtin -DNET_HOSTED -DCONFIG_NETWORKING=1 -include test_rx.h
 CPPFLAGS += -iquote ../../system/net -I../../system/net -I.
-TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog test_netconsole test_lifecycle test_terminal
+TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog test_netconsole test_lifecycle test_terminal test_screen
 .PHONY: all check clean sanitize
 # Rebuild fixtures that include production source when those files change.
 $(TESTS): .generated/production.stamp
@@ -59,6 +59,9 @@ test_terminal: test_terminal.c ../../system/terminal.c ../../system/net/console.
 
 test_lifecycle: test_lifecycle.c ../../system/net/config.c ../../system/net/ethernet.c ../../system/net/netconsole.c ../../system/net/dma.c ../../system/net/console.c ../../system/terminal.c ../../lib/parse.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -I../../boot -I../../system -DARCH_BITS=64 -fno-builtin -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
+
+test_screen: test_screen.c ../../system/screen.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(REPORT_INCLUDES) -I../../boot -DARCH_BITS=64 -fno-builtin -ffunction-sections -fdata-sections test_screen.c $(DEAD_STRIP) -o $@
 
 .generated/build_version.h: ../../app/version.h
 	@mkdir -p $(@D)

@@ -86,8 +86,11 @@ static inline Elf32_Addr __attribute__ ((unused)) get_load_address(void)
  */
 static inline Elf32_Addr __attribute__ ((unused)) get_dynamic_section_offset(void)
 {
-    register Elf32_Addr *got __asm__ ("%ebx");
-    return *got;
+    Elf32_Addr offset;
+    // Read explicitly: an uninitialised register variable is undefined in C,
+    // and Clang can discard the relocation body after its first use.
+    __asm__ __volatile__ ("movl (%%ebx), %0" : "=r" (offset));
+    return offset;
 }
 
 static void get_dynamic_info(Elf32_Dyn *dyn_section, Elf32_Addr load_offs, Elf32_Dyn *dyn_info[DT_NUM])
@@ -162,6 +165,7 @@ void reloc(void)
 
     do_relocations(load_addr, load_offs, dyn_info[DT_REL]->d_un.d_ptr, dyn_info[DT_RELSZ]->d_un.d_val);
 
+    // A linker need not emit PLT tags when there are no PLT relocations.
     if (dyn_info[DT_PLTREL] != NULL && dyn_info[DT_PLTREL]->d_un.d_val == DT_REL) {
         do_relocations(load_addr, load_offs, dyn_info[DT_JMPREL]->d_un.d_ptr, dyn_info[DT_PLTRELSZ]->d_un.d_val);
     }
