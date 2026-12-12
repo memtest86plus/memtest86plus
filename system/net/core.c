@@ -218,3 +218,23 @@ void net_prepare(void)
 #endif
     }
 }
+
+bool net_log_enabled(void)
+{
+    const net_config_t *cfg = net_config_get();
+    for (unsigned i = 0; i < cfg->count; i++) {
+        if (cfg->targets[i].mode == NET_MODE_LOG) {
+            return true;
+        }
+    }
+    return false;
+}
+void net_log_record(const char *record, size_t length)
+{
+    (void)record;
+    (void)length;
+}
+void net_flush(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+}

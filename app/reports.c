@@ -9,6 +9,7 @@
 #include "pmem.h"
 #include "rtc.h"
 #include "serial.h"
+#include "net/net.h"
 #include "smbios.h"
 #include "smp.h"
 #include "spd.h"
@@ -43,7 +44,7 @@
 
 #define MILLISEC    1000
 
-#define SERIAL_LOG_INTERVAL     10  // Seconds between serial log progress lines.
+#define LOG_INTERVAL     10  // Seconds between serial log progress lines.
 
 #if defined(__x86_64__)
 #define SLOG_ARCH   "x64"
@@ -385,11 +386,14 @@ static char *slog_begin(const char *event)
 
 static void slog_end(char *pos)
 {
+    /* buf_end sits three bytes before the buffer end, leaving room for the
+     * CR, LF and NUL written below. */
     if (pos > buf_end) pos = buf_end;
     *pos++ = '\r';
     *pos++ = '\n';
     *pos   = '\0';
-    tty_send_string(slog_buf);
+    if (enable_tty_log) tty_send_string(slog_buf);
+    net_log_record(slog_buf, pos - slog_buf);
 }
 
 // Emit a complete log line in one call.
@@ -519,9 +523,9 @@ cleanup:
     heap_rewind(HEAP_TYPE_LM_1, heap_lm_mark);
 }
 
-void serial_log_start(void)
+void log_start(void)
 {
-    if (!enable_tty_log) return;
+    if (!enable_tty_log && !enable_net_log) return;
 
     if (clks_per_msec > 0) {
         log_start_time = get_tsc();
@@ -531,9 +535,9 @@ void serial_log_start(void)
                    " features=\"" NETWORK_FEATURES "\"");
 }
 
-void serial_log_run_start(void)
+void log_run_start(void)
 {
-    if (!enable_tty_log) return;
+    if (!enable_tty_log && !enable_net_log) return;
 
     rtc_time_t now;
     if (rtc_get_time(&now)) {
@@ -596,25 +600,19 @@ void serial_log_run_start(void)
     log_running = true;
 }
 
-void serial_log_event(slog_event_t event)
+void log_event(log_event_t event)
 {
     if (!log_running) return;
 
     switch (event) {
-      case SLOG_PASS_START:
+      case LOG_PASS_START:
         slog("pass_start", " pass=%i", pass_num);
         break;
-      case SLOG_PASS_END:
+      case LOG_PASS_END:
         slog("pass_end", " pass=%i errors=%u status=%s",
              pass_num, (uintptr_t)error_count, error_count == 0 ? "pass" : "fail");
-        // Hooked before main() increments pass_num, so completed passes = pass_num + 1.
-        if (log_max_passes > 0 && pass_num + 1 >= log_max_passes) {
-            slog("done", " passes=%i status=%s", pass_num + 1, error_count == 0 ? "pass" : "fail");
-            usleep(100 * MILLISEC);  // Let the UART drain the last line.
-            reboot();
-        }
         break;
-      case SLOG_TEST_START: {
+      case LOG_TEST_START: {
         log_error_seen = false;
         const char *text;
         int len = test_desc_text(test_num, &text);
@@ -624,32 +622,32 @@ void serial_log_event(slog_event_t event)
         slog("test_start", " test=%i name=\"%s\"", test_num, name);
         break;
       }
-      case SLOG_TEST_END:
+      case LOG_TEST_END:
         slog("test_end", " test=%i errors=%i", test_num, test_list[test_num].errors);
         break;
     }
 }
 
-void serial_log_wave_bind(int wave, unsigned int num_contexts)
+void log_wave_bind(int wave, unsigned int num_contexts)
 {
     if (!log_running) return;
     slog("wave_bind", " wave=%i contexts=%u", wave, num_contexts);
 }
 
-void serial_log_context_end(int wave, int context, int domain, int status)
+void log_context_end(int wave, int context, int domain, int status)
 {
     if (!log_running) return;
     slog("context_end", " wave=%i context=%i domain=%i status=%i",
          wave, context, domain, status);
 }
 
-void serial_log_tick(void)
+void log_tick(void)
 {
     if (!log_running || clks_per_msec == 0) return;
 
     uint64_t now = get_tsc();
     if (now < next_log_time) return;
-    next_log_time = now + SERIAL_LOG_INTERVAL * 1000 * (uint64_t)clks_per_msec;
+    next_log_time = now + LOG_INTERVAL * 1000 * (uint64_t)clks_per_msec;
 
     // The screen's progress, from the display's tick counters.
     pass_type_t pass_type = (pass_num == 0) ? FAST_PASS : FULL_PASS;
@@ -670,7 +668,7 @@ void serial_log_tick(void)
          (uintptr_t)error_count);
 }
 
-void serial_log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual)
+void log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual)
 {
     if (!log_running || log_error_seen) return;
 
@@ -679,4 +677,13 @@ void serial_log_error(const char *type, testword_t page, testword_t offset, test
     slog("error", " type=%s test=%i cpu=%i addr=0x%x%03x expect=0x%x actual=0x%x",
          type, test_num, smp_my_cpu_num(),
          (uintptr_t)page, (uintptr_t)offset, (uintptr_t)expect, (uintptr_t)actual);
+}
+
+#define NET_LOG_DONE_FLUSH_MS 1000
+
+void log_complete(void)
+{
+    slog("done", " passes=%i status=%s", pass_num + 1, error_count == 0 ? "pass" : "fail");
+    net_flush(NET_LOG_DONE_FLUSH_MS);
+    if (enable_tty_log) usleep(100 * MILLISEC);
 }

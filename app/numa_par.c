@@ -98,7 +98,7 @@ static void bind_execution_wave(int wave, bool parallel_test)
         display_all_active();
     }
 
-    serial_log_wave_bind(current_wave, num_contexts_in_wave);
+    log_wave_bind(current_wave, num_contexts_in_wave);
 }
 
 // At a run boundary, from the CPU selection: builds cpu_memory_domains[] (BSP domain first),
@@ -375,7 +375,7 @@ static void test_all_windows_numa(int my_cpu)
                         numa_stage_failure = true;
                     }
                     if (status != CONTEXT_OK) {
-                        serial_log_context_end(current_wave, context, test_contexts[context].proximity_domain_idx,
+                        log_context_end(current_wave, context, test_contexts[context].proximity_domain_idx,
                                                status);
                     }
                 }

@@ -426,7 +426,7 @@ static void global_init(void)
 
     tty_init();
 
-    serial_log_start();
+    log_start();
 
     smp_init(smp_enabled);
 
@@ -1007,7 +1007,7 @@ void main(void)
                     error_init();
                     display_start_run();
                     badram_init();
-                    serial_log_run_start();
+                    log_run_start();
                 }
                 // Snapshot the CPU selection for this run and build the NUMA domain list.
                 for (int cpu = 0; cpu < num_available_cpus; cpu++) {
@@ -1024,7 +1024,7 @@ void main(void)
                     ticks_per_pass[pass_num] = 0;
                 } else {
                     display_start_pass();
-                    serial_log_event(SLOG_PASS_START);
+                    log_event(LOG_PASS_START);
                 }
             }
             if (start_test) {
@@ -1035,7 +1035,7 @@ void main(void)
                     ticks_per_test[pass_num][test_num] = 0;
                 } else if (test_list[test_num].enabled) {
                     display_start_test();
-                    serial_log_event(SLOG_TEST_START);
+                    log_event(LOG_TEST_START);
                 }
                 bail = false;
             }
@@ -1140,7 +1140,7 @@ void main(void)
         if (dummy_run) {
             ticks_per_pass[pass_num] += ticks_per_test[pass_num][test_num];
         } else if (test_list[test_num].enabled) {
-            serial_log_event(SLOG_TEST_END);
+            log_event(LOG_TEST_END);
         }
 
         start_test = true;
@@ -1150,7 +1150,12 @@ void main(void)
         }
 
         if (!dummy_run) {
-            serial_log_event(SLOG_PASS_END);
+            log_event(LOG_PASS_END);
+            if (log_max_passes > 0 && pass_num + 1 >= log_max_passes
+                && (enable_tty_log || enable_net_log)) {
+                log_complete();
+                reboot();
+            }
         }
         pass_num++;
         if (dummy_run && pass_num == NUM_PASS_TYPES) {

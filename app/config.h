@@ -64,6 +64,7 @@ extern bool         enable_sm;
 extern bool         enable_spd_crc;
 extern bool         enable_tty;
 extern bool         enable_tty_log;
+extern bool         enable_net_log;
 extern int          log_max_passes;
 extern bool         enable_bench;
 extern bool         enable_mch_read;

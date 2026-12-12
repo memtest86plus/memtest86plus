@@ -22,6 +22,9 @@
 void net_config_reset(void);
 bool net_config_parse(const char *value, size_t length);
 void net_config_invalid(void);
+bool net_log_enabled(void);
+void net_log_record(const char *record, size_t length);
+void net_flush(uint32_t timeout_ms);
 void net_prepare(void);
 void net_reconnect(void);
 uint64_t net_mmio_pde(uint64_t physical, uint64_t fallback);
@@ -39,6 +42,19 @@ static inline bool net_config_parse(const char *v, size_t n)
 }
 static inline void net_config_invalid(void)
 {
+}
+static inline bool net_log_enabled(void)
+{
+    return false;
+}
+static inline void net_log_record(const char *r, size_t n)
+{
+    (void)r;
+    (void)n;
+}
+static inline void net_flush(uint32_t ms)
+{
+    (void)ms;
 }
 static inline void net_prepare(void)
 {

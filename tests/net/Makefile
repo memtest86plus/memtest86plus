@@ -2,7 +2,7 @@ CC ?= cc
 CFLAGS ?= -O1 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wshadow -fno-builtin -DNET_HOSTED -DCONFIG_NETWORKING=1 -include test_rx.h
 CPPFLAGS += -I../../system/net -I.
-TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets
+TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog
 .PHONY: all check clean
 all: $(TESTS)
 check: all
@@ -31,6 +31,9 @@ test_config_rxless: test_config_rxless.c ../../system/net/config.c ../../system/
 test_packets: test_packets.c ../../system/net/ethernet.c ../../system/net/arp.c ../../system/net/ipv4.c ../../system/net/udp.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
 
+REPORT_INCLUDES := -I../../boot -I../../system -I../../system/x86 -I../../lib -I../../tests -I../../app -I../../build/x86_64/app
+test_mtlog: test_mtlog.c ../../app/reports.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(REPORT_INCLUDES) -DARCH_BITS=64 -fno-builtin -ffunction-sections -fdata-sections test_mtlog.c $(DEAD_STRIP) -o $@
 # Darwin and ELF linkers both discard unrelated code from these fixtures.
 ifeq ($(shell uname -s),Darwin)
 DEAD_STRIP := -Wl,-dead_strip

@@ -119,6 +119,7 @@ power_save_t    power_save         = POWER_SAVE_HIGH;
 
 bool            enable_tty         = false;
 bool            enable_tty_log     = false;             // Machine-parseable serial log instead of interactive console
+bool            enable_net_log     = false;             // Machine-parseable network log
 int             log_max_passes     = 0;                 // Reboot after N passes in log mode (0 = unlimited)
 uintptr_t       tty_address        = 0x3F8;             // Legacy IO or MMIO Address accepted
 int             tty_baud_rate      = 115200;
@@ -1074,6 +1075,9 @@ void config_init(void)
             parse_command_line((char *)cmd_line_addr, cmd_line_size);
         }
     }
+
+    // Cache whether any configured network target is a log target.
+    enable_net_log = net_log_enabled();
 
     // Serial log mode replaces the interactive serial console.
     if (enable_tty_log) {

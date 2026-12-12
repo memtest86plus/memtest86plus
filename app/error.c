@@ -210,7 +210,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             }
         }
         static const char * const log_type[] = { "addr", "data", "parity", "uecc", "ecc" };
-        serial_log_error(log_type[type], page, offset, good, bad);
+        log_error(log_type[type], page, offset, good, bad);
     }
 
     switch (error_mode) {
@@ -431,6 +431,6 @@ void error_update(void)
 
     // Keep error lines from interleaving with this tick in the serial log.
     spin_lock(error_mutex);
-    serial_log_tick();
+    log_tick();
     spin_unlock(error_mutex);
 }
