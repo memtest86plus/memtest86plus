@@ -74,3 +74,31 @@ Indentation is 8 spaces using hard tab characters.
 
 The C preprocessor is used for defining constant values and expressions.
 Macro names are written in upper case separated by underscores.
+
+
+## Optional networking
+
+Networking source is flat under `system/net/`; the UART-independent ANSI
+renderer lives in `system/terminal.c/.h`. Hosted fixtures are under `tests/net/`,
+separate from RAM tests. Read [networking ownership and configuration](networking.md)
+and [validation commands](../tests/net/README.md) before changing these paths.
+
+Pinned arenas may contain numeric PCI identities, states, arena offsets,
+physical DMA addresses and permanent CPU mapping addresses. Never store a
+movable-image pointer, callback, upstream networking object or temporary packet
+pointer in them. Keep driver dispatch direct and the queue lock independent of
+the error mutex. Preparation must refresh heap segment descriptors before
+SMP/USB allocate; later reservation updates refresh testable-memory accounting
+without resetting the heap. Relocation must suspend image-dependent service,
+reconnect strong UC mappings and resume after the CPU rendezvous. DMA-stop
+failure quarantines allocations. Each hardware wait and polling drain needs a
+bounded failure path.
+
+Measure runtime relocation entries and their pointer slots separately from
+image size and permanent RAM reservations. Verify enabled/disabled and driver
+switches without cleaning. Preserve i586 dynamic `.rel.dyn` entries as well as
+the 64-bit `.rela.dyn` tables, including LoongArch. The i586 GOT reader uses
+explicit assembly so Clang cannot treat an uninitialised register variable as
+undefined; PLT-related tags may be absent in both ELF classes. Check upstream SHA256 locks whenever imports
+change. Mock, QEMU and physical tests are distinct evidence; physical results
+must include PCI ID/revision, board model and boot mode.

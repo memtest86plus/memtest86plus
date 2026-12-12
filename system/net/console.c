@@ -54,21 +54,25 @@ static bool send_span(net_interface_t *n, int row, int first, int last, int *res
         first > last) {
         return true;
     }
-    net_udp_frame_t frame;
+    net_udp_frame_t *frame = net_interface_udp_frame(n);
+    if (!frame) {
+        *resume = first;
+        return false;
+    }
     int next;
     /* Encode before beginning the frame so an invalid or empty span cannot
      * resolve ARP or update counters through net_udp_frame_begin(). */
-    size_t length = terminal_encode_span((char *)frame.packet.bytes + NET_UDP_PAYLOAD_OFFSET,
+    size_t length = terminal_encode_span((char *)frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET,
                                          NET_PAYLOAD_MAX, row, first, last, &next);
     if (!length) {
         /* Invalid or empty span: clear it instead of retrying forever. */
         return true;
     }
-    if (!net_udp_frame_begin(n, &frame)) {
+    if (!net_udp_frame_begin(n, frame)) {
         *resume = first;
         return false;
     }
-    if (!net_udp_frame_send(n, &frame, length)) {
+    if (!net_udp_frame_send(n, frame, length)) {
         *resume = first;
         return false;
     }
@@ -79,13 +83,9 @@ static bool send_span(net_interface_t *n, int row, int first, int last, int *res
     return true;
 }
 
-void net_console_service(net_interface_t *n)
+void net_console_service(net_interface_t *n, uint64_t now)
 {
-    if (!n->link_up) {
-        return;
-    }
-    uint64_t now = net_now();
-    if (net_send_blocked(n, now)) {
+    if (net_interface_tx_gated(n, now)) {
         return;
     }
     bool redraw = net_expired(now, n->redraw_deadline);

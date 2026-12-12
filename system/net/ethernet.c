@@ -39,8 +39,11 @@ bool net_ethernet_send(net_interface_t *n, net_packet_t *p)
         memset(p->bytes + p->length, 0, ETH_MIN_FRAME_LEN - p->length);
         p->length = ETH_MIN_FRAME_LEN;
     }
+    n->tx_busy = false;
     if (!net_driver_transmit(n, p->bytes, p->length)) {
-        net_counter_increment(&n->tx_errors);
+        if (!n->tx_busy) {
+            net_counter_increment(&n->tx_errors);
+        }
         return false;
     }
     return true;

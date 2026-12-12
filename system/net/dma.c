@@ -82,6 +82,15 @@ void *net_arena_take(net_arena_t *a, size_t size, size_t alignment, uint32_t *of
     return ptr;
 }
 
+bool net_arena_reset(net_arena_t *a, uint32_t used)
+{
+    if (!a || used > a->size) {
+        return false;
+    }
+    a->used = used;
+    return true;
+}
+
 void *net_arena_cpu(const net_arena_t *a, uint32_t offset, size_t size)
 {
     if (!a || offset > a->size || size > a->size - offset || offset > UINTPTR_MAX - a->cpu) {

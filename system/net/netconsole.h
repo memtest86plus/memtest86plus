@@ -19,7 +19,7 @@ typedef struct {
 } net_queue_t;
 
 void net_queue_record(net_interface_t *interface, const char *record, size_t length);
-void net_queue_service(net_interface_t *interface);
+void net_queue_service(net_interface_t *interface, uint64_t now);
 uint32_t net_queue_depth(const net_interface_t *interface);
 static inline bool net_queue_pending(net_interface_t *interface)
 {

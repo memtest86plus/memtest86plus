@@ -16,6 +16,10 @@ static bool have_bridge;
 static uint32_t bridge_config[64];
 /* When set, writes to the PMCSR model PME_Status as write-1-to-clear. */
 static bool pmcsr_w1c;
+/* PCI 2.2 devices hardwire command bit 10 to zero; a device may also refuse
+ * to drop the active bits entirely.  Both cases are modelled here. */
+static bool command_intx_supported = true;
+static bool command_active_stuck;
 net_driver_t net_driver_match(uint16_t v, uint16_t d)
 {
     (void)v;
@@ -60,6 +64,12 @@ void pci_config_write16(int b, int d, int f, int r, uint16_t v)
     assert(have_bridge ? (b == 2 && !d && !f) : (!b && !d && !f));
     if (r == 4) {
         command_writes++;
+        if (!command_intx_supported) {
+            v &= ~0x0400u;
+        }
+        if (command_active_stuck) {
+            v |= 0x0007u;
+        }
     }
     unsigned shift = (r & 2) * 8;
     if (pmcsr_w1c && r == 0x44) {
@@ -121,8 +131,14 @@ int main(void)
     assert(!net_pci_prepare(&c, &r)); /* capability cycle */
     assert(config[1] == 0x00100000);
 
-    /* Capability list: PM, PCIe, MSI and MSI-X.  MSI and MSI-X are disabled
-     * and verified; release restores the other bits without re-enabling. */
+    config[0] = 0x14e41684;
+    config[1] = 0x00100000;
+    config[4] = 0x80000000;
+    for (int i = 5; i < 10; i++) {
+        config[i] = 0;
+        masks[i - 4] = 0;
+    }
+    masks[0] = 0xffff0000;
     config[0x34 / 4] = 0x40;
     config[0x40 / 4] = 0x5001;      /* PM, next PCIe at 0x50 */
     config[0x44 / 4] = 0x8000;      /* PME_Status set: W1C must leave it set */
@@ -134,16 +150,21 @@ int main(void)
     assert(net_pci_prepare(&c, &r));
     assert(r.resources.cap_count == 4);
     assert(config[0x44 / 4] & 0x8000);
-    assert(r.resources.caps[0].kind == 1 && r.resources.caps[0].offset == 0x44);
-    assert(r.resources.caps[1].kind == 0x10 && r.resources.caps[1].offset == 0x58 &&
-           r.resources.caps[1].control == 0x0810);
-    assert(r.resources.caps[2].kind == 5 && r.resources.caps[2].offset == 0x62 &&
-           r.resources.caps[2].control == 0x0007);
-    assert(r.resources.caps[3].kind == 0x11 && r.resources.caps[3].offset == 0x72 &&
-           r.resources.caps[3].control == 0x8000);
+    assert(r.resources.caps[0].kind == 1 && r.resources.caps[0].base == 0x40 &&
+           r.resources.caps[0].offset == 0x44);
+    assert(r.resources.caps[1].kind == 0x10 && r.resources.caps[1].base == 0x50 &&
+           r.resources.caps[1].offset == 0x58);
+    assert(r.resources.caps[1].control == 0x0810);
+    assert(r.resources.caps[2].kind == 5 && r.resources.caps[2].base == 0x60 &&
+           r.resources.caps[2].offset == 0x62 && r.resources.caps[2].control == 0x0007);
+    assert(r.resources.caps[3].kind == 0x11 && r.resources.caps[3].base == 0x70 &&
+           r.resources.caps[3].offset == 0x72 && r.resources.caps[3].control == 0x8000);
     assert(pci_config_read16(0, 0, 0, 0x62) == 0x0006);
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x4000);
+    uint32_t identity = config[0];
     net_pci_restore(&r);
+    assert(config[0] == identity && config[0x50 / 4] == 0x6010 &&
+           config[0x58 / 4] == 0x00000810);
     assert(pci_config_read16(0, 0, 0, 0x62) == 0x0006);
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x0000);
     assert(config[0x44 / 4] & 0x8000);
@@ -155,7 +176,6 @@ int main(void)
     net_pci_restore(&r);
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x4000);
     pmcsr_w1c = false;
-
     /* An ordinary bridge must forward the aperture, while a subtractive
      * bridge forwards it even when its window registers are clear. */
     for (int i = 0; i < 64; i++) {
@@ -235,5 +255,32 @@ int main(void)
     net_memory_restore();
     assert(pm_map_size == 2 && pm_map[0].start == 1 && pm_map[0].end == 100 &&
            pm_map[1].start == 200 && pm_map[1].end == 300);
+    /* Command register bit 10 ("Interrupt Disable") is a PCI 2.3 bit.  A
+     * PCI 2.2 device hardwires it to zero, so the request is best-effort;
+     * the active bits are the ones that must clear before BAR sizing. */
+    config[0] = 0x100e8086;
+    for (int i = 1; i < 10; i++) {
+        config[i] = 0;
+    }
+    for (int i = 0; i < 6; i++) {
+        masks[i] = 0;
+    }
+    config[1] = 7;
+    config[4] = 0x80000000;
+    masks[0] = 0xffff0000;
+    command_intx_supported = false;
+    assert(net_pci_prepare(&c, &r));
+    assert(r.resources.bar_count == 1 && r.resources.bars[0].size == 65536);
+    assert((config[1] & 7) == 0);
+    net_pci_restore(&r);
+    command_intx_supported = true;
+
+    /* A device that keeps decoding/DMA on cannot be sized safely. */
+    config[1] = 7;
+    config[4] = 0x80000000;
+    masks[0] = 0xffff0000;
+    command_active_stuck = true;
+    assert(!net_pci_prepare(&c, &r));
+    command_active_stuck = false;
     puts("PCI resources: BAR pairs, malformed masks/capabilities, restoration and transactional RAM exclusion passed");
 }

@@ -6,10 +6,25 @@ static char sent[256];
 static size_t sent_length;
 static uint64_t now;
 static net_queue_t test_queue;
+typedef struct {
+    uint64_t pad;
+    net_udp_frame_t frame;
+} test_scratch_t;
+static test_scratch_t scratch;
 
 uint64_t net_now(void)
 {
     return now;
+}
+bool net_udp_frame_begin(net_interface_t *n, net_udp_frame_t *frame)
+{
+    (void)n;
+    (void)frame;
+    return true;
+}
+bool net_udp_frame_send(net_interface_t *n, net_udp_frame_t *frame, size_t length)
+{
+    return net_udp_send(n, frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET, length);
 }
 bool net_udp_send(net_interface_t *n, const void *data, size_t length)
 {
@@ -31,6 +46,9 @@ int main(void)
 {
     net_interface_t n = {0};
     n.target.mode = NET_MODE_LOG;
+    n.arena.cpu = (uintptr_t)&scratch;
+    n.arena.size = sizeof scratch;
+    n.frame_offset = (uint32_t)((uintptr_t)&scratch.frame - (uintptr_t)&scratch);
     n.queue_offset = 1;
     n.link_up = true;
     n.state = NET_RUNNING;
@@ -38,7 +56,7 @@ int main(void)
     n.loss_ts_ds = 123;
     n.loss_ts_valid = true;
     now = 1000;
-    net_queue_service(&n);
+    net_queue_service(&n, now);
     static const char expected[] = "MTLOG ts=12.3 ev=net_loss records=5\r\n";
     assert(sent_length == sizeof expected - 1);
     assert(!memcmp(sent, expected, sizeof expected - 1));
@@ -51,9 +69,9 @@ int main(void)
     n.loss_reported = 5;
     n.loss_deadline = 0;
     now = 3000;
-    net_queue_service(&n);
+    net_queue_service(&n, now);
     assert(test_queue.corrupt && n.records_lost == 6);
-    net_queue_service(&n);
+    net_queue_service(&n, now);
     assert(n.records_lost == 6);
     /* A corrupt queue rejects producer writes and counts boundary losses. */
     uint32_t corrupt_head = test_queue.head;

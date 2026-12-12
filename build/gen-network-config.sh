@@ -4,6 +4,10 @@ set -eu
 network=$1
 drivers=$2
 diags=${3-}
+diag_enabled=0
+if [ "$network" = 1 ] && [ -n "$diags" ]; then
+    diag_enabled=1
+fi
 rx=${4-0}
 if [ "$network" != 1 ]; then
     rx=0
@@ -30,6 +34,7 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
     echo '#ifndef NETWORK_CONFIG_H'
     echo '#define NETWORK_CONFIG_H'
     echo "#define CONFIG_NETWORKING $network"
+    echo "#define CONFIG_NET_DIAGS $diag_enabled"
     echo "#define CONFIG_NET_RX $rx"
     echo "#define NETWORK_FEATURES \"$features\""
     echo '#include "network_drivers.h"'
@@ -37,7 +42,7 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
 } > network_config.h.tmp
 {
     echo '/* Numeric build selectors, no pointer registry. */'
-    for driver in intel realtek; do
+    for driver in intel realtek skge sky2 tg3; do
         enabled=0
         if [ "$network" = 1 ]; then
             for selected in $drivers; do
@@ -47,6 +52,27 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
         upper=$(printf '%s' "$driver" | tr '[:lower:]' '[:upper:]')
         echo "#define CONFIG_NET_$upper $enabled"
     done
+    emit_list() {
+        name=$1
+        selected_list=$2
+        shift 2
+        printf '#define %s(X)' "$name"
+        for driver in "$@"; do
+            enabled=0
+            if [ "$network" = 1 ]; then
+                for selected in $selected_list; do
+                    if [ "$selected" = "$driver" ]; then enabled=1; fi
+                done
+            fi
+            if [ "$enabled" = 1 ]; then
+                upper=$(printf '%s' "$driver" | tr '[:lower:]' '[:upper:]')
+                printf ' \\\n    X(%s, %s)' "$upper" "$driver"
+            fi
+        done
+        printf '\n'
+    }
+    emit_list NET_DRIVER_LIST "$drivers" intel realtek skge sky2 tg3
+    emit_list NET_DRIVER_DIAG_LIST "$diags" intel realtek skge sky2 tg3
 } > network_drivers.h.tmp
 changed=0
 for file in network_config.h network_drivers.h; do

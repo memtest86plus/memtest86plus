@@ -18,15 +18,38 @@
 /* Maximum accepted received Ethernet frame, including VLAN tags and FCS. */
 #define NET_RX_FRAME_MAX 1024
 
+#ifndef CONFIG_NET_DIAGS
+#define CONFIG_NET_DIAGS 0
+#endif
+
 /* Maximum controllers returned by net_info(). */
 #define NET_INFO_MAX 16
 
+/* Driver-specific diagnostic words captured after controller start. */
+#define NET_DIAG_WORDS 16
+
 typedef struct {
+    uint8_t index;
     uint8_t bus, device, function;
     uint16_t vendor, device_id;
-    uint8_t revision, driver;
-    bool selected;
+    uint8_t revision, driver, state;
+    bool link_up;
+#if CONFIG_NET_DIAGS
+    uint32_t diag[NET_DIAG_WORDS];
+#endif
 } net_info_t;
+
+typedef struct {
+    uint32_t time_ms;
+    uint32_t seq; /* orders a pending link-up/down pair; not a timestamp */
+    uint8_t index;
+    uint8_t bus, device, function;
+    uint16_t vendor, device_id;
+    uint8_t driver;
+    bool up;
+} net_link_event_t;
+
+typedef void (*net_link_event_handler_t)(const net_link_event_t *event);
 
 /* Keep configuration conditionals at this public boundary. */
 #if CONFIG_NETWORKING
@@ -38,11 +61,17 @@ void net_log_record(const char *record, size_t length);
 uint32_t net_flush(uint32_t timeout_ms);
 void net_screen_dirty(int first_row, int first_col, int last_row, int last_col);
 void net_init(void);
+bool net_reinit(int cpu);
 void net_show_status(void);
 size_t net_info(net_info_t *out, size_t capacity);
+bool net_info_at(size_t slot, net_info_t *out);
 const char *net_driver_name(uint8_t driver);
 void net_poll(int cpu);
 void net_set_owner(int cpu);
+#ifdef NET_HOSTED
+void net_set_link_event_handler(net_link_event_handler_t handler);
+#endif
+void net_link_event_flush(void);
 void net_suspend(void);
 void net_resume(int cpu);
 void net_shutdown(void);
@@ -88,6 +117,11 @@ static inline void net_screen_dirty(int a, int b, int c, int d)
 static inline void net_init(void)
 {
 }
+static inline bool net_reinit(int cpu)
+{
+    (void)cpu;
+    return false;
+}
 static inline void net_show_status(void)
 {
 }
@@ -96,6 +130,12 @@ static inline size_t net_info(net_info_t *out, size_t capacity)
     (void)out;
     (void)capacity;
     return 0;
+}
+static inline bool net_info_at(size_t slot, net_info_t *out)
+{
+    (void)slot;
+    (void)out;
+    return false;
 }
 static inline const char *net_driver_name(uint8_t driver)
 {
@@ -109,6 +149,13 @@ static inline void net_poll(int cpu)
 static inline void net_set_owner(int cpu)
 {
     (void)cpu;
+}
+static inline void net_set_link_event_handler(net_link_event_handler_t handler)
+{
+    (void)handler;
+}
+static inline void net_link_event_flush(void)
+{
 }
 static inline void net_suspend(void)
 {

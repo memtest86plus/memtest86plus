@@ -15,17 +15,45 @@ ifeq ($(NETWORK),1)
     $(error NETWORK=1 currently requires i586, x86_64, aarch64 or loongarch64)
   endif
 endif
-NET_AVAILABLE_DRIVERS :=
+NET_AVAILABLE_DRIVERS := intel realtek skge sky2 tg3
 ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)),)
   $(error Unavailable NET_DRIVERS: $(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)))
 endif
+ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS_DIAGS)),)
+  $(error Unavailable NET_DRIVERS_DIAGS: $(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS_DIAGS)))
+endif
+ifneq ($(filter-out $(NET_DRIVERS),$(NET_DRIVERS_DIAGS)),)
+  $(error NET_DRIVERS_DIAGS must be a subset of NET_DRIVERS: $(filter-out $(NET_DRIVERS),$(NET_DRIVERS_DIAGS)))
+endif
 NET_OBJS :=
-
+IPXE_COMPAT_OBJS :=
 ifeq ($(NETWORK),1)
   NET_OBJS += system/net/pci.o system/net/registry.o system/net/memory.o system/net/core.o system/net/config.o system/net/dma.o system/net/mmio.o \
-              system/net/ethernet.o system/net/arp.o system/net/ipv4.o system/net/udp.o system/net/netconsole.o system/net/console.o
+              system/net/ethernet.o system/net/arp.o system/net/ipv4.o system/net/udp.o system/net/netconsole.o system/net/console.o system/net/drivers/memtest_common.o
+  IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  ifneq ($(filter intel,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/intel/intel_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter realtek,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/realtek/realtek_memtest.o system/net/eeprom.o system/net/phy.o system/net/ipxe/mii.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter skge,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/skge/skge_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter sky2,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/sky2/sky2_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter tg3,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/tg3/tg3_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  NET_OBJS += $(sort $(IPXE_COMPAT_OBJS))
 endif
-INC_DIRS += -I. -I../../system/net
+INC_DIRS += -I. -I../../system/net -I../../system/net/ipxe
 CFLAGS += -include network_config.h
 ifneq ($(filter aarch64 loongarch64,$(NET_ARCH)),)
   NET_CFLAGS += -mstrict-align

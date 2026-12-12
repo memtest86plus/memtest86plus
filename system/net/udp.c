@@ -18,8 +18,7 @@ bool net_udp_frame_begin(net_interface_t *n, net_udp_frame_t *frame)
         return false;
     }
     uint64_t now = net_now();
-    /* tx_deadline is TX-only; net_send_blocked also includes ARP wait. */
-    if (net_send_blocked(n, now)) {
+    if (net_interface_tx_gated(n, now)) {
         return false;
     }
     if (!net_arp_resolve(n, now)) {
@@ -54,7 +53,9 @@ bool net_udp_frame_send(net_interface_t *n, net_udp_frame_t *frame, size_t lengt
     write_be16(udp + UDP_CHECKSUM, checksum ? checksum : 0xFFFF);
     packet->length = ETH_HEADER_LEN + IPV4_HEADER_LEN + udp_len;
     if (!net_ethernet_send(n, packet)) {
-        net_tx_deadline_store(n, net_deadline(frame->now, NET_TX_BACKOFF_MS));
+        /* A full TX ring clears on the next poll; only genuine transmit
+         * failures warrant the longer backoff. */
+        net_tx_deadline_store(n, n->tx_busy ? 0 : net_deadline(frame->now, NET_TX_BACKOFF_MS));
         return false;
     }
     net_tx_deadline_store(n, 0);
@@ -65,15 +66,15 @@ bool net_udp_frame_send(net_interface_t *n, net_udp_frame_t *frame, size_t lengt
 
 bool net_udp_send(net_interface_t *n, const void *data, size_t length)
 {
-    if (length > NET_PAYLOAD_MAX || (!data && length)) {
+    if (!n || length > NET_PAYLOAD_MAX || (!data && length)) {
         return false;
     }
-    net_udp_frame_t frame;
-    if (!net_udp_frame_begin(n, &frame)) {
+    net_udp_frame_t *frame = net_interface_udp_frame(n);
+    if (!frame || !net_udp_frame_begin(n, frame)) {
         return false;
     }
     if (length) {
-        memcpy(frame.packet.bytes + NET_UDP_PAYLOAD_OFFSET, data, length);
+        memcpy(frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET, data, length);
     }
-    return net_udp_frame_send(n, &frame, length);
+    return net_udp_frame_send(n, frame, length);
 }

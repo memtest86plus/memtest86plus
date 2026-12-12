@@ -108,9 +108,13 @@ DEFAULT_ACCEL = 'tcg,split-wx=on'
 # Shared NIC table used by --nic and the QEMU network integration mode.
 # machine is the preferred QEMU machine for the device.
 MAC = bytes.fromhex('020000000001')
+MAC_TEXT = ':'.join('%02x' % byte for byte in MAC)
 SOURCE = bytes((192, 0, 2, 2))
 DESTINATION = bytes((192, 0, 2, 1))
 GATEWAY = bytes((192, 0, 2, 254))
+SOURCE_TEXT = '.'.join(str(byte) for byte in SOURCE)
+DESTINATION_TEXT = '.'.join(str(byte) for byte in DESTINATION)
+GATEWAY_TEXT = '.'.join(str(byte) for byte in GATEWAY)
 
 NICS = {
     'e1000':   {'device': 'e1000',   'machine': 'q35'},
@@ -336,9 +340,11 @@ def parse_args(argv):
     p.add_argument('--net-targets', type=int, choices=(1, 2), default=1,
                    help='net mode: number of emulated NIC/netconsole targets (default: 1)')
     p.add_argument('--net-short', action='store_true',
-                   help='net mode: use nc= and compact PCI BDF command-line forms')
+                   help='net mode: use the shortest nc=, PCI BDF, IPv4 and MAC command-line forms')
     p.add_argument('--net-gateway', action='store_true',
                    help='net mode: use 192.0.2.254 as the ARP neighbor instead of 192.0.2.1')
+    p.add_argument('--net-static', action='store_true',
+                   help='net mode: supply the peer/gateway MAC instead of using ARP')
     p.add_argument('--net-pcap', action='store_true',
                    help='net mode: add QEMU filter-dump packet capture')
     p.add_argument('--net-trace', nargs='?', const='', default=None, metavar='PATH',
@@ -2044,8 +2050,12 @@ def do_net(cfg):
     output = Path(cfg['workdir'])
     output.mkdir(parents=True, exist_ok=True)
     build_config = Path(cfg['image']).resolve().parent / 'network_config.h'
-    if build_config.is_file() and 'CONFIG_NETWORKING 1' not in build_config.read_text():
+    config_text = build_config.read_text() if build_config.is_file() else ''
+    if config_text and 'CONFIG_NETWORKING 1' not in config_text:
         die(EXIT_USAGE, '%s was built with NETWORK=0; rebuild with NETWORK=1' % cfg['image'])
+    if config_text and 'CONFIG_NET_RX 1' not in config_text and not cfg['net_static']:
+        die(EXIT_USAGE, '%s was built with NET_RX=0; pass --net-static or rebuild with NET_RX=1'
+            % cfg['image'])
     relocation_hits = []
     server = mtnet.PacketServer(
         targets=cfg['net_targets'], mac=MAC, source_ip=SOURCE,
@@ -2065,11 +2075,27 @@ def do_net(cfg):
         command_line += 'maxpasses=1 '
     option = 'nc=' if cfg['net_short'] else 'netconsole='
     mode = cfg['net_mode'][0] if cfg['net_short'] else cfg['net_mode']
+    if cfg['net_short']:
+        source_text = SOURCE.hex()
+        destination_text = DESTINATION.hex()
+        gateway_text = GATEWAY.hex()
+        mac_text = MAC.hex()
+    else:
+        source_text = SOURCE_TEXT
+        destination_text = DESTINATION_TEXT
+        gateway_text = GATEWAY_TEXT
+        mac_text = MAC_TEXT
     for index in range(cfg['net_targets']):
         slot = first_slot + index
         bdf = 'pci:0:0:%x.0' % slot if cfg['net_short'] else 'pci:0000:00:%02d.0' % slot
-        selected = '%s%s,6665@192.0.2.2/%s,6666@192.0.2.1' % (option, mode, bdf)
-        command_line += ' ' + selected + (',192.0.2.254' if cfg['net_gateway'] else '')
+        selected = '%s%s,6665@%s/%s,6666@%s' % (option, mode, source_text, bdf,
+                                                destination_text)
+        if cfg['net_static']:
+            selected += (',%s@%s' % (gateway_text, mac_text)
+                         if cfg['net_gateway'] else '@%s' % mac_text)
+        elif cfg['net_gateway']:
+            selected += ',%s' % gateway_text
+        command_line += ' ' + selected
     cfg['cmdline'] = command_line
     cfg['machine'] = machine
     cfg['nics'] = []
@@ -2248,6 +2274,7 @@ def main(argv=sys.argv[1:]):
         cfg['net_targets'] = args.net_targets
         cfg['net_short'] = args.net_short
         cfg['net_gateway'] = args.net_gateway
+        cfg['net_static'] = args.net_static
         cfg['net_pcap'] = args.net_pcap
         cfg['net_trace'] = args.net_trace
         cfg['net_iommu'] = args.net_iommu

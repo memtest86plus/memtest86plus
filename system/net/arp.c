@@ -46,8 +46,9 @@ static bool arp_send(net_interface_t *n, uint16_t op, const uint8_t mac[MAC_ADDR
 }
 
 /* Rate-limit replies so a peer cannot use this host as an ARP reflector.
- * Replies also respect a pending transmit backoff. */
-static bool arp_reply_allowed(net_interface_t *n, uint64_t now)
+ * Replies also respect a pending transmit backoff.  The caller commits the
+ * reply slot only after a send attempt that was not merely queue-busy. */
+static bool arp_reply_due(net_interface_t *n, uint64_t now)
 {
     if (!net_expired(now, net_tx_deadline_load(n))) {
         net_counter_increment(&n->arp_reply_drops);
@@ -57,15 +58,17 @@ static bool arp_reply_allowed(net_interface_t *n, uint64_t now)
         net_counter_increment(&n->arp_reply_drops);
         return false;
     }
-    n->arp_reply_deadline = net_deadline(now, NET_ARP_REPLY_MS);
     return true;
 }
 #endif /* CONFIG_NET_RX */
 
-bool net_arp_announce(net_interface_t *n)
+bool net_arp_announce(net_interface_t *n, uint64_t now)
 {
 #if CONFIG_NET_RX
-    if (!n->link_up || !n->target.source_ip || net_send_blocked(n, net_now())) {
+    if (n->target.neighbor_static) {
+        return true;
+    }
+    if (!n->link_up || !n->target.source_ip || net_send_blocked(n, now)) {
         return false;
     }
     /* Gratuitous request (RFC 5227): sender and target protocol addresses
@@ -73,6 +76,7 @@ bool net_arp_announce(net_interface_t *n)
     return arp_send(n, ARP_OP_REQUEST, net_broadcast, n->target.source_ip);
 #else
     (void)n;
+    (void)now;
     return true;
 #endif
 }
@@ -80,6 +84,9 @@ bool net_arp_announce(net_interface_t *n)
 bool net_arp_resolve(net_interface_t *n, uint64_t now)
 {
 #if CONFIG_NET_RX
+    if (n->target.neighbor_static) {
+        return n->neighbor_valid;
+    }
     if (n->link_up) {
         if (n->neighbor_valid && !net_expired(now, n->neighbor_expires)) {
             /* Keep a used entry alive, but revalidate eventually so a peer
@@ -100,9 +107,12 @@ bool net_arp_resolve(net_interface_t *n, uint64_t now)
         }
         if (arp_send(n, ARP_OP_REQUEST, net_broadcast, neighbor_ip(n))) {
             n->arp_retries++;
+            n->arp_deadline = net_deadline(now, NET_ARP_RETRY_MS);
+        } else if (!n->tx_busy) {
+            /* Rate-limit every real failed attempt, but leave a transient
+             * full transmit ring retryable on the next service pass. */
+            n->arp_deadline = net_deadline(now, NET_ARP_RETRY_MS);
         }
-        /* Retry at most once per second even when transmit itself fails. */
-        n->arp_deadline = net_deadline(now, NET_ARP_RETRY_MS);
     }
     return false;
 #else
@@ -115,6 +125,10 @@ bool net_arp_resolve(net_interface_t *n, uint64_t now)
 void net_arp_receive(net_interface_t *n, const uint8_t *frame, size_t length)
 {
 #if CONFIG_NET_RX
+    /* A configured neighbour is authoritative and is never learned over. */
+    if (n->target.neighbor_static) {
+        return;
+    }
     if (n->link_up) {
         if (length < ARP_PACKET_LEN) {
             net_counter_increment(&n->rx_drops);
@@ -172,9 +186,12 @@ void net_arp_receive(net_interface_t *n, const uint8_t *frame, size_t length)
         if (op == ARP_OP_REPLY && memcmp(a + ARP_THA, n->mac, MAC_ADDR_LEN)) {
             return;
         }
-        if (op == ARP_OP_REQUEST && arp_reply_allowed(n, now)) {
-            /* net_ethernet_send() already counts a failed transmit. */
-            (void)arp_send(n, ARP_OP_REPLY, a + ARP_SHA, source);
+        if (op == ARP_OP_REQUEST && arp_reply_due(n, now)) {
+            /* net_ethernet_send() already counts a genuine failed transmit. */
+            bool sent = arp_send(n, ARP_OP_REPLY, a + ARP_SHA, source);
+            if (sent || !n->tx_busy) {
+                n->arp_reply_deadline = net_deadline(now, NET_ARP_REPLY_MS);
+            }
         }
     }
 #else

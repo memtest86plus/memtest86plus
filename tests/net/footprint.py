@@ -102,16 +102,22 @@ class Elf:
                     runtime_relocation_types=types, relocated_pointer_storage_bytes=len(slots) * self.word)
 
 
-def reservations(cc):
+def reservations(cc, rx=0):
     """Compile hosted per-driver sizeof probes; selected-driver pages are calculated separately."""
     root = Path(__file__).resolve().parents[2]
     bits = struct.calcsize('P') * 8
     strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
     common = [cc, '-std=gnu11', '-O1', '-DNET_HOSTED', '-DCONFIG_NETWORKING=1',
-              f'-DARCH_BITS={bits}', '-I', str(root), '-I', str(root / 'system/net'),
+              f'-DCONFIG_NET_RX={rx}', f'-DARCH_BITS={bits}', '-I', str(root), '-I', str(root / 'system/net'),
               '-I', str(root / 'system/net/ipxe'), '-I', str(root / 'lib'),
               '-ffunction-sections', '-fdata-sections']
-    probes = {}
+    probes = {
+        'intel': ('intel_memtest', 'INTEL_MEMORY_BUDGET'),
+        'realtek': ('realtek_memtest', 'REALTEK_MEMORY_BUDGET'),
+        'skge': ('skge_memtest', 'SKGE_MEMORY_BUDGET'),
+        'sky2': ('sky2_memtest', 'SKY2_MEMORY_BUDGET'),
+        'tg3': ('tg3_memtest', 'TG3_MEMORY_BUDGET'),
+    }
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
         size_file = temp / 'sizes.c'
@@ -140,7 +146,7 @@ def reservations(cc):
         per_interface[name] = dict(driver_bytes=sizes[name], budget_bytes=budgets[name],
                                    console_arena_bytes=console, log_arena_bytes=log,
                                    within_budget=console <= budgets[name] and log <= budgets[name])
-    return dict(hosted_pointer_bits=bits, shared_runtime_pages=1,
+    return dict(hosted_pointer_bits=bits, rx=rx, shared_runtime_pages=1,
                 per_interface=per_interface,
                 mmio='metadata plus one 4 KiB split table per boundary/register 2 MiB block, allocated on demand; see test_mmio')
 
@@ -155,13 +161,21 @@ def main():
     args = parser.parse_args()
     elf = Elf(args.elf)
     result = elf.report(args.image)
-    if args.expect_disabled and any(name.startswith(('net_', 'intel_memtest_start', 'realtek_memtest_start')) for name in elf.symbols()):
+    rx = 0
+    if args.image:
+        config = args.image.parent / 'network_config.h'
+        if config.is_file():
+            for line in config.read_text().splitlines():
+                fields = line.split()
+                if fields[:2] == ['#define', 'CONFIG_NET_RX'] and len(fields) == 3:
+                    rx = int(fields[2])
+    if args.expect_disabled and any(name.startswith(('net_', 'intel_memtest_start', 'realtek_memtest_start', 'skge_memtest_start', 'sky2_memtest_start', 'tg3_memtest_start')) for name in elf.symbols()):
         raise SystemExit('disabled image contains networking symbols')
     if args.baseline:
         baseline = Elf(args.baseline).report()
         result['delta'] = {key: result[key] - baseline[key] for key in ('allocated_bytes', 'runtime_relocations', 'runtime_relocation_bytes', 'relocated_pointer_storage_bytes')}
     if args.reservations:
-        result['reservation_model'] = reservations(args.cc)
+        result['reservation_model'] = reservations(args.cc, rx)
     print(json.dumps(result, indent=2))
 
 

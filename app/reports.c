@@ -10,6 +10,7 @@
 #include "rtc.h"
 #include "serial.h"
 #include "net/net.h"
+#include "net/net_internal.h"
 #include "smbios.h"
 #include "smp.h"
 #include "spd.h"
@@ -367,21 +368,66 @@ _Static_assert(sizeof("MTLOG ts=184467440737095516.9 ev=start version=" MT_VERSI
                "ev=start record exceeds slog_buf");
 
 static uint64_t log_start_time = 0;
+static uint32_t log_start_ms   = 0;
 static uint64_t next_log_time  = 0;
 static bool     log_running    = false;
 static bool     log_error_seen = false;
+static bool     log_test_started = false;
+static bool     log_link_up_logged[NET_INFO_MAX];
+
+static void slog_end(char *pos);
+
+// Start a log line at the given millisecond offset from log_start().
+static char *slog_begin_at(uint32_t relative_ms, const char *event)
+{
+    uintptr_t ds = relative_ms / 100;
+
+    buf_end = slog_buf + sizeof(slog_buf) - 3;  // Reserve space for CR, LF, NUL.
+
+    return buf_printf(slog_buf, "MTLOG ts=%u.%u ev=%s", ds / 10, ds % 10, event);
+}
 
 // Start a log line with the "MTLOG ts=<sec>.<decisec> ev=<event>" prefix.
 static char *slog_begin(const char *event)
 {
-    uintptr_t ds = 0;
-
-    buf_end = slog_buf + sizeof(slog_buf) - 3;  // Reserve space for CR, LF, NUL.
+    uint32_t relative_ms = 0;
 
     if (clks_per_msec > 0) {
-        ds = (uintptr_t)((get_tsc() - log_start_time) / (100 * (uint64_t)clks_per_msec));
+        relative_ms = (uint32_t)((get_tsc() - log_start_time) / (uint64_t)clks_per_msec);
     }
-    return buf_printf(slog_buf, "MTLOG ts=%u.%u ev=%s", ds / 10, ds % 10, event);
+    return slog_begin_at(relative_ms, event);
+}
+
+/* pci=0000:BB:DD.F id=VVVV:DDDD */
+static char *log_net_pci_fields(char *pos, uint8_t bus, uint8_t device,
+                                uint8_t function, uint16_t vendor, uint16_t device_id)
+{
+    return buf_printf(pos, " pci=0000:%02x:%02x.%x id=%04x:%04x",
+                      (uintptr_t)bus, (uintptr_t)device, (uintptr_t)function,
+                      (uintptr_t)vendor, (uintptr_t)device_id);
+}
+
+void net_log_link_event(const net_link_event_t *event)
+{
+    if (!log_running || clks_per_msec == 0 || !event) return;
+    if (event->index >= NET_INFO_MAX) return;
+    if (event->time_ms < log_start_ms) return;
+
+    if (event->up) {
+        if (!log_test_started || log_link_up_logged[event->index]) return;
+        log_link_up_logged[event->index] = true;
+    } else {
+        log_link_up_logged[event->index] = false;
+        if (!log_test_started) return;
+    }
+
+    uint32_t relative_ms = event->time_ms - log_start_ms;
+    char *pos = slog_begin_at(relative_ms, event->up ? "netlinkup" : "netlinkdown");
+    pos = log_net_pci_fields(pos, event->bus, event->device, event->function,
+                             event->vendor, event->device_id);
+    pos = buf_printf(pos, " driver=%s link_ms=%u", net_driver_name(event->driver),
+                     (uintptr_t)relative_ms);
+    slog_end(pos);
 }
 
 static void slog_end(char *pos)
@@ -529,22 +575,69 @@ void log_start(void)
 
     if (clks_per_msec > 0) {
         log_start_time = get_tsc();
+        log_start_ms = (uint32_t)(log_start_time / clks_per_msec);
+    } else {
+        log_start_time = 0;
+        log_start_ms = 0;
     }
+    log_test_started = false;
+    memset(log_link_up_logged, 0, sizeof(log_link_up_logged));
 
     slog("start", " version=" MT_VERSION "." GIT_HASH " arch=" SLOG_ARCH
                    " features=\"" NETWORK_FEATURES "\"");
 }
 
+static char *log_net_pci(char *pos, const net_info_t *net)
+{
+    return log_net_pci_fields(pos, net->bus, net->device, net->function,
+                              net->vendor, net->device_id);
+}
+
+/* The diag records and netdiag line put driver= after the PCI identity. */
+static char *log_net_prefix(char *pos, const net_info_t *net)
+{
+    pos = log_net_pci(pos, net);
+    return buf_printf(pos, " driver=%s", net_driver_name(net->driver));
+}
+
+#if CONFIG_NET_DIAGS
+/* Append a comma-separated run of diagnostic words. */
+static char *log_net_diag_words(char *pos, const uint32_t *diag, unsigned first, unsigned last)
+{
+    for (unsigned word = first; word < last; word++) {
+        pos = buf_printf(pos, word == first ? "%08x" : ",%08x", (uintptr_t)diag[word]);
+    }
+    return pos;
+}
+#endif
+
 static void log_net_info(void)
 {
-    net_info_t info[NET_INFO_MAX];
-    size_t count = net_info(info, sizeof info / sizeof info[0]);
-    for (size_t i = 0; i < count; i++) {
-        const net_info_t *net = &info[i];
-        slog("net", " pci=%04x:%02x:%02x.%x id=%04x:%04x rev=%02x driver=%s selected=%i",
-             (uintptr_t)0, (uintptr_t)net->bus, (uintptr_t)net->device, (uintptr_t)net->function,
-             (uintptr_t)net->vendor, (uintptr_t)net->device_id, (uintptr_t)net->revision,
-             net_driver_name(net->driver), net->selected ? 1 : 0);
+    net_info_t net;
+    for (size_t i = 0; net_info_at(i, &net); i++) {
+        char *pos = slog_begin("net");
+        pos = log_net_pci(pos, &net);
+        pos = buf_printf(pos, " rev=%02x driver=%s selected=%i state=%i link=%i",
+             (uintptr_t)net.revision, net_driver_name(net.driver),
+             net.state == NET_RUNNING ? 1 : 0,
+             (int)net.state, net.link_up ? 1 : 0);
+        slog_end(pos);
+#if CONFIG_NET_DIAGS
+        bool any = false;
+        for (unsigned word = 0; word < NET_DIAG_WORDS; word++) {
+            any |= net.diag[word] != 0;
+        }
+        if (any) {
+            pos = slog_begin("net");
+            pos = log_net_prefix(pos, &net);
+            pos = buf_printf(pos, " diag=");
+            pos = log_net_diag_words(pos, net.diag, 0, 16);
+            slog_end(pos);
+        }
+#endif
+        if (net.index < NET_INFO_MAX) {
+            log_link_up_logged[net.index] = net.link_up;
+        }
     }
 }
 
@@ -617,11 +710,20 @@ void log_run_start(void)
     }
     log_net_info();
     log_running = true;
+    net_link_event_flush();
 }
 
 void log_event(log_event_t event)
 {
     if (!log_running) return;
+
+    // The first test boundary starts the sticky down-event window. Set this
+    // before flushing so a transition at the boundary is not discarded.
+    if (event == LOG_TEST_START) {
+        log_test_started = true;
+    }
+
+    net_link_event_flush();
 
     switch (event) {
       case LOG_PASS_START:
@@ -662,7 +764,9 @@ void log_context_end(int wave, int context, int domain, int status)
 
 void log_tick(void)
 {
-    if (!log_running || clks_per_msec == 0) return;
+    if (!log_running) return;
+    net_link_event_flush();
+    if (clks_per_msec == 0) return;
 
     uint64_t now = get_tsc();
     if (now < next_log_time) return;
@@ -702,6 +806,7 @@ void log_error(const char *type, testword_t page, testword_t offset, testword_t 
 
 void log_complete(void)
 {
+    net_link_event_flush();
     slog("done", " passes=%i status=%s", pass_num + 1, error_count == 0 ? "pass" : "fail");
     net_flush(NET_LOG_DONE_FLUSH_MS);
     if (enable_tty_log) usleep(100 * MILLISEC);

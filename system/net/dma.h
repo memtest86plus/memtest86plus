@@ -50,6 +50,7 @@ bool net_arena_create_impl(net_arena_t *arena, size_t size, size_t alignment);
      net_arena_create_impl((arena), (size), (alignment)))
 /* Reserve an aligned region, write its offset, and return its CPU address. */
 void *net_arena_take(net_arena_t *arena, size_t size, size_t alignment, uint32_t *offset);
+bool net_arena_reset(net_arena_t *arena, uint32_t used);
 void *net_arena_cpu(const net_arena_t *arena, uint32_t offset, size_t size);
 uint64_t net_arena_dma(const net_arena_t *arena, uint32_t offset);
 

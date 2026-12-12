@@ -1,0 +1,34 @@
+{
+  "revision": "1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd",
+  "upstream_sha256": {
+    "intel.c": "7c4bd723aea29d4a41391b3c772f3e92ca9450b3af10afe971f8817ddd0330d6",
+    "intel.h": "58e986e9e07e1451c7ce1d62535409556af6879c607755c34628da4652e83e70",
+    "realtek.c": "e16ea6e349a7360df68b0473b64cf72a15bcfb3c9ff51660b8910943af4f913a",
+    "realtek.h": "8281f7a85d5dd58e427a0a0ac3cc7a79c026cbf93e55792973cdc2331054dd3c",
+    "skge.c": "dd809af1a176717ad318b96e5256f15ed5be492b377370bdf04c374532cdfcb6",
+    "skge.h": "3f1678bad96f52faa84a224a0540947a8ed0599c244d0b849f66bb855e8d4856",
+    "tg3/tg3.c": "59391f65afb13e554407ab17000912cc6ba587e2352bc9f7daf5c39fd4cb5eb9",
+    "tg3/tg3.h": "34e33d43b90644788494f57474c5c7e38b240c84f673c309233f480562ad2bc1",
+    "tg3/tg3_hw.c": "b2ca4488f70014d0019e1495c34f998608cea86d57d415b80ed95c2b9a7eed4a",
+    "tg3/tg3_phy.c": "c9312d1f5af010115fe5eece1c599dc9e7220975a5e5d4d6829ad7d373bee543",
+    "../../include/mii.h": "55d958bad41204cd776a073b64681a1a4d6d42c9db7a38bc94cc24eff2243b4b",
+    "sky2.c": "0b792a60a61ee5769fff07466de87b52002370939ee61049335cccf1903eb6d3",
+    "sky2.h": "94c50d4c86b5b8cc1bbd73ef13a0cd27cfbf28bdc541a0c030bf5473dd8b306b",
+    "mii.c": "32e9fd10e2cbe1a951ad22cc25ceb2c8ee90fd23c44c82285d1877116e5347c1",
+    "../../include/ipxe/mii.h": "d1e5ad74d119e1a4be885470066d079a81337a8a1a81d4ef77e4c8385c532141"
+  },
+  "source_revisions": {
+    "intel": "1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd",
+    "realtek": "1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd",
+    "skge": "1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd",
+    "tg3": "1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd",
+    "sky2": "1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd"
+  },
+  "upstream_changes": {
+    "intel": [
+      "1573f8c084ff",
+      "c51ca76a6e56",
+      "f887b5d62b8a"
+    ]
+  }
+}

@@ -262,7 +262,21 @@ recognised:
     * mutually exclusive with `console=`; if both are given, `log` wins
   * maxpasses=*n*
     * stop after *n* completed passes: emit a final `ev=done` line, then reboot
-    * only used in `log` mode; 0 = unlimited (default)
+    * used with serial or network log output; 0 = unlimited (default)
+  * netconsole=*target* or nc=*target*
+    * optional static IPv4 UDP logging or ANSI console output, built with
+      `NETWORK=1 NET_DRIVERS="intel realtek skge sky2 tg3"` on i586/x86_64;
+      add `NET_DRIVERS_DIAGS="intel tg3"` to enable driver diagnostic snapshots
+    * use `netconsole=list` or `nc=list` to list Ethernet controller PCI BDFs
+      (`driver=none` means unsupported), then for example
+      `netconsole=log,6665@192.168.1.20/pci:0000:03:00.0,6666@192.168.1.10`
+      or `nc=l,6665@192.168.1.20/pci:0:3:0.0,6666@192.168.1.10`
+    * `nc=` is an alias for `netconsole=`; `log`/`console` may be shortened to
+      `l`/`c`. Domain, bus and device BDF fields accept shorter hexadecimal
+      forms, but the domain must still be zero
+    * `/pci:auto` selects the lowest-BDF supported controller; explicit BDFs
+      take precedence
+    * see [network configuration and receiver examples](doc/networking.md)
   * testlist=*x,y,z*
     * where *x,y,z* is a list of the numerical values of the tests to run.
     * if specified, the initial test configuration is modified such that only the

@@ -141,6 +141,10 @@ int main(void)
     uint32_t used = a.used;
     assert(net_arena_take(&a, 99999, 16, &offset) == NULL && a.used == used);
     assert(net_arena_take(&a, 1, 3, &offset) == NULL);
+    assert(!net_arena_reset(NULL, 0));
+    assert(!net_arena_reset(&a, a.size + 1));
+    assert(net_arena_reset(&a, 0) && a.used == 0);
+    assert(net_arena_take(&a, 13, 1, &offset) == storage && offset == 0);
     net_arena_t cpu_overflow = {.cpu = UINTPTR_MAX, .size = 16, .used = 1};
     assert(net_arena_take(&cpu_overflow, 1, 1, &offset) == NULL && cpu_overflow.used == 1);
     a.used = UINT32_MAX;

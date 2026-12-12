@@ -128,11 +128,14 @@ netconsole output. `--nic` accepts one of `e1000`, `e1000e`, `igb` or `rtl8139`
 inside the emulated link, compares wire MTLOG records with `serial.log`,
 requires the final pass record and maxpasses reboot, and can prove relocation
 with `--elf`. `--net-targets 2` creates two guest NIC/netconsole targets;
-`--net-gateway` uses 192.0.2.254 as the ARP neighbor; `--net-pcap` writes one
+`--net-gateway` uses 192.0.2.254 as the ARP neighbor; `--net-short` uses
+`nc=`, compact PCI BDFs, eight-digit hexadecimal IPv4 addresses and
+colon-less MACs; `--net-pcap` writes one
 `capture-nN.pcap` per link; `--net-trace` enables QEMU net tracing (optional
 output path, default `<output>/trace.log`); and
 `--net-iommu` adds an Intel vIOMMU (forces q35 unless `--machine` says
-otherwise).
+otherwise). Images built without `NET_RX=1` are receive-less; net mode rejects
+them unless `--net-static` supplies the next-hop MAC.
 
     python3 tools/mtqemu.py net --image build/x86_64/mt86plus \
       --elf build/x86_64/memtest_shared --output-dir /tmp/opencode/net-e1000
@@ -175,6 +178,7 @@ The image must be built with `NETWORK=1`. Artifacts are `result.json`,
 | `--clean` | debug mode: remove all debug artifacts (`make clean` included) |
 | `--net-mode {log,console}` | net mode: validate MTLOG or console datagrams (default `log`) |
 | `--net-targets {1,2}` | net mode: number of guest NIC/netconsole targets (default 1) |
+| `--net-short` | net mode: use the shortest `nc=`, PCI BDF, IPv4 and MAC forms |
 | `--net-gateway` | net mode: use 192.0.2.254 as the ARP neighbor |
 | `--net-pcap` / `--net-trace [PATH]` | net mode: QEMU filter-dump capture / net tracing |
 | `--net-iommu` / `--net-timeout SEC` | net mode: add Intel vIOMMU / capture timeout |
@@ -208,6 +212,7 @@ needs physical hardware):
 | networking | Intel 82574/82576   | `e1000e` (82574), `igb` (82576)                  | yes |
 | networking | Realtek 8139 (legacy mode) | `rtl8139`                                 | yes |
 | networking | Realtek 8168/8169 (modern) | passthrough (`--pci-host`)               | physical device |
+| networking | Broadcom TG3 | passthrough (`--pci-host`)                           | physical device |
 | usbserial  | CH341 `1a86:7523`   | mock (`--usb-mock ch340`) or passthrough (`--usb-host`) | yes |
 | usbserial  | CP210x `10c4:ea60`  | mock (`--usb-mock cp2102`) or passthrough (`--usb-host`) | yes |
 | usbserial  | PL2303 `067b:2303`  | mock (`--usb-mock pl2303`) or passthrough (`--usb-host`) | yes |
@@ -418,7 +423,7 @@ selectors because the mocks are not running in that mode.
 ### PCI passthrough (VFIO, x86_64 only)
 
 `--pci-host` attaches a host PCI device through VFIO. This is primarily for
-testing PCIe NIC drivers that QEMU does not emulate (modern Realtek, ...).
+testing PCIe NIC drivers that QEMU does not emulate (modern Realtek, TG3, ...).
 It requires host IOMMU support and a device bound to `vfio-pci`;
 mtqemu validates those conditions but never binds or unbinds devices for
 you.

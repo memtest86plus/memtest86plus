@@ -407,9 +407,12 @@ bool net_pci_prepare(const net_controller_t *c, net_pci_prepare_t *r)
     /* Disable DMA, decoding, INTx, and MWI before destructive BAR sizing. */
     WRITE16(c, PCI_COMMAND_REG, (res->command & ~PCI_COMMAND_DISABLE_MASK) | PCI_COMMAND_INTX_DISABLE);
     uint16_t command = READ16(c, PCI_COMMAND_REG);
-    if ((command & PCI_COMMAND_ACTIVE_MASK) || !(command & PCI_COMMAND_INTX_DISABLE)) {
+    if (command & PCI_COMMAND_ACTIVE_MASK) {
         goto fail;
     }
+    /* "Interrupt Disable" is a PCI 2.3 bit; older devices must hardwire it
+     * to zero (RTL8169S), so its readback cannot gate claiming the device.
+     * The active bits above are the ones that matter: no decode, no DMA. */
     if (!capabilities(res)) {
         goto fail;
     }

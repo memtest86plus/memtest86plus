@@ -10,7 +10,20 @@
 static uint64_t now;
 static net_packet_t sent;
 static unsigned sends;
-static bool tx_fail;
+static bool tx_fail, tx_busy_fail;
+
+typedef struct {
+    uint64_t pad;
+    net_udp_frame_t frame;
+} test_scratch_t;
+static test_scratch_t n_scratch, b_scratch, s_scratch;
+
+static void attach_scratch(net_interface_t *n, test_scratch_t *scratch)
+{
+    n->arena.cpu = (uintptr_t)scratch;
+    n->arena.size = sizeof(*scratch);
+    n->frame_offset = (uint32_t)((uintptr_t)&scratch->frame - (uintptr_t)scratch);
+}
 uint64_t net_now(void)
 {
     return now;
@@ -19,6 +32,9 @@ bool net_driver_transmit(net_interface_t *n, const void *frame, size_t length)
 {
     (void)n;
     if (tx_fail) {
+        if (tx_busy_fail) {
+            n->tx_busy = true;
+        }
         return false;
     }
     memcpy(sent.bytes, frame, length);
@@ -39,12 +55,20 @@ static unsigned checksum(const uint8_t *b, size_t length, unsigned sum)
 }
 int main(void)
 {
+    net_interface_t p = {0};
+    now = 0;
+    assert(net_interface_rx_poll_due(&p, now));
+    assert(!net_interface_rx_poll_due(&p, now));
+    now += NET_RX_POLL_MS;
+    assert(net_interface_rx_poll_due(&p, now));
+
     net_interface_t n = {.target = {.source_ip = 0xc0000201,
                                     .destination_ip = 0xc0000202,
                                     .source_port = 6665,
                                     .destination_port = 6666},
                          .mac = {2, 1, 2, 3, 4, 5},
                          .state = NET_RUNNING};
+    attach_scratch(&n, &n_scratch);
     assert(!net_udp_send(&n, "x", 1));
     assert(!sends && !n.arp_misses && n.link_drops == 1);
     n.link_up = true;
@@ -123,19 +147,31 @@ int main(void)
     net_ethernet_receive(&r, arp_request, sizeof arp_request);
     assert(sends == r_sends + 3);
 
-    /* A failed reply consumes the slot and is counted once. */
+    /* A queue-busy reply failure leaves the reply slot available. */
     now += NET_ARP_REPLY_MS;
     unsigned r_tx_errors = r.tx_errors;
     tx_fail = true;
+    tx_busy_fail = true;
     net_ethernet_receive(&r, arp_request, sizeof arp_request);
-    assert(sends == r_sends + 3 && r.tx_errors == r_tx_errors + 1);
+    assert(sends == r_sends + 3 && r.tx_errors == r_tx_errors && r.tx_busy);
+    tx_fail = false;
+    tx_busy_fail = false;
+    net_ethernet_receive(&r, arp_request, sizeof arp_request);
+    assert(sends == r_sends + 4 && !r.tx_busy);
+
+    /* A genuine failed reply consumes the slot and is counted once. */
+    now += NET_ARP_REPLY_MS;
+    r_tx_errors = r.tx_errors;
+    tx_fail = true;
+    net_ethernet_receive(&r, arp_request, sizeof arp_request);
+    assert(sends == r_sends + 4 && r.tx_errors == r_tx_errors + 1);
     tx_fail = false;
     unsigned r_drops_before_failure = r.arp_reply_drops;
     net_ethernet_receive(&r, arp_request, sizeof arp_request);
-    assert(sends == r_sends + 3 && r.arp_reply_drops == r_drops_before_failure + 1);
+    assert(sends == r_sends + 4 && r.arp_reply_drops == r_drops_before_failure + 1);
     now += NET_ARP_REPLY_MS;
     net_ethernet_receive(&r, arp_request, sizeof arp_request);
-    assert(sends == r_sends + 4);
+    assert(sends == r_sends + 5);
     now = 0;
 
     /* Frames that cannot reach the ARP path are counted, not silent. */
@@ -226,13 +262,13 @@ int main(void)
 
     /* A pending TX backoff suppresses a link-up announcement. */
     assert(net_send_blocked(&n, now));
-    assert(!net_arp_announce(&n) && sends == sends_before_tx);
+    assert(!net_arp_announce(&n, now) && sends == sends_before_tx);
     net_tx_deadline_store(&n, 0);
 
     /* A link-up announcement is a gratuitous request for our own address. */
     static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
     unsigned sends_before_announce = sends;
-    assert(net_arp_announce(&n));
+    assert(net_arp_announce(&n, now));
     assert(sends == sends_before_announce + 1 && sent.length == 60);
     assert(!memcmp(sent.bytes, broadcast, 6));
     assert(read_be16(sent.bytes + 12) == 0x0806 && read_be16(sent.bytes + 20) == 1);
@@ -242,13 +278,13 @@ int main(void)
         assert(!sent.bytes[i]);
     }
     n.link_up = false;
-    assert(!net_arp_announce(&n) && sends == sends_before_announce + 1);
+    assert(!net_arp_announce(&n, now) && sends == sends_before_announce + 1);
     n.link_up = true;
 
     /* ARP transmit failures are counted like any other Ethernet failure. */
     tx_fail = true;
     unsigned announce_errors = n.tx_errors;
-    assert(!net_arp_announce(&n) && n.tx_errors == announce_errors + 1);
+    assert(!net_arp_announce(&n, now) && n.tx_errors == announce_errors + 1);
     tx_fail = false;
 
     n.target.gateway_ip = 0xc00002fe;
@@ -292,6 +328,50 @@ int main(void)
     assert(sends == sends_before_invalid && !n.neighbor_valid &&
            n.rx_drops == drops_before_invalid + 1);
 
+    /* A queue-busy ARP request does not consume the retry interval. */
+    net_interface_t ab = {
+        .target = {.source_ip = 0xc0000201,
+                   .destination_ip = 0xc0000202,
+                   .source_port = 6665,
+                   .destination_port = 6666},
+        .mac = {2, 1, 2, 3, 4, 5},
+        .state = NET_RUNNING,
+        .link_up = true,
+    };
+    now = 0;
+    tx_fail = true;
+    tx_busy_fail = true;
+    unsigned ab_sends = sends;
+    unsigned ab_errors = ab.tx_errors;
+    assert(!net_arp_resolve(&ab, now));
+    assert(sends == ab_sends && ab.tx_errors == ab_errors &&
+           ab.arp_deadline == 0 && ab.arp_retries == 0 && ab.tx_busy);
+    tx_fail = false;
+    tx_busy_fail = false;
+    assert(!net_arp_resolve(&ab, now));
+    assert(sends == ab_sends + 1 && ab.arp_deadline == now + NET_ARP_RETRY_MS &&
+           ab.arp_retries == 1 && !ab.tx_busy);
+
+    /* A genuine ARP request failure consumes the retry interval. */
+    net_interface_t ag = ab;
+    ab = (net_interface_t){0};
+    ag.arp_deadline = 0;
+    ag.arp_retries = 0;
+    now = 0;
+    tx_fail = true;
+    unsigned ag_sends = sends;
+    unsigned ag_errors = ag.tx_errors;
+    assert(!net_arp_resolve(&ag, now));
+    assert(sends == ag_sends && ag.tx_errors == ag_errors + 1 &&
+           ag.arp_deadline == now + NET_ARP_RETRY_MS && ag.arp_retries == 0 &&
+           !ag.tx_busy);
+    tx_fail = false;
+    assert(!net_arp_resolve(&ag, now) && sends == ag_sends);
+    now = ag.arp_deadline;
+    assert(!net_arp_resolve(&ag, now) && sends == ag_sends + 1 &&
+           ag.arp_retries == 1);
+    now = 0;
+
     /* Unresolved ARP and failed transmits both defer the next send. */
     net_interface_t b = {
         .target = {.source_ip = 0xc0000201,
@@ -302,6 +382,7 @@ int main(void)
         .state = NET_RUNNING,
         .link_up = true,
     };
+    attach_scratch(&b, &b_scratch);
     now = 0;
     unsigned b_sends = sends;
     assert(!net_udp_send(&b, "b", 1));
@@ -329,6 +410,76 @@ int main(void)
     assert(net_udp_send(&b, "b", 1));
     assert(sends == b_tx_sends + 1 && net_tx_deadline_load(&b) == 0);
 
-    puts("Packets: Ethernet padding, independent IPv4/odd UDP checksums, ARP validation, gateway, expiry/retries "
-         "and send backoff passed");
+    /* A full TX ring is transient: retry next poll without error/backoff. */
+    unsigned b_busy_errors = b.tx_errors;
+    tx_fail = true;
+    tx_busy_fail = true;
+    now += 1;
+    assert(!net_udp_send(&b, "b", 1));
+    assert(sends == b_tx_sends + 1 && b.tx_errors == b_busy_errors &&
+           net_tx_deadline_load(&b) == 0 && b.tx_busy);
+    tx_fail = false;
+    tx_busy_fail = false;
+    assert(net_udp_send(&b, "b", 1));
+    assert(sends == b_tx_sends + 2 && !b.tx_busy && net_tx_deadline_load(&b) == 0);
+
+    /* A configured static neighbour bypasses ARP and is never learned over. */
+    net_interface_t s = {
+        .target = {.source_ip = 0xc0000201,
+                   .destination_ip = 0xc0000202,
+                   .source_port = 6665,
+                   .destination_port = 6666,
+                   .neighbor_static = true,
+                   .neighbor_mac = {2, 0, 0, 0, 0, 1}},
+        .mac = {2, 1, 2, 3, 4, 5},
+        .state = NET_RUNNING,
+        .link_up = true,
+    };
+    attach_scratch(&s, &s_scratch);
+    memcpy(s.neighbor, s.target.neighbor_mac, MAC_ADDR_LEN);
+    s.neighbor_valid = true;
+    s.neighbor_expires = UINT64_MAX;
+    s.neighbor_max = UINT64_MAX;
+    unsigned static_sends = sends;
+    now = 0;
+    assert(net_arp_resolve(&s, now));
+    assert(net_udp_send(&s, "s", 1));
+    assert(sends == static_sends + 1);
+    assert(!memcmp(sent.bytes, s.target.neighbor_mac, MAC_ADDR_LEN));
+    assert(read_be16(sent.bytes + 12) == 0x0800);
+    unsigned static_announce_sends = sends;
+    assert(net_arp_announce(&s, now) && sends == static_announce_sends);
+
+    uint8_t static_reply[60];
+    memcpy(static_reply, reply, sizeof static_reply);
+    memcpy(static_reply + 6, moved, 6);
+    memcpy(static_reply + 22, moved, 6);
+    write_be16(static_reply + 20, 2);
+    write_be32(static_reply + 28, 0xc0000202);
+    write_be32(static_reply + 38, 0xc0000201);
+    /* The receive path is bypassed entirely for a static neighbour. */
+    unsigned static_drops = s.rx_drops;
+    net_ethernet_receive(&s, static_reply, sizeof static_reply);
+    assert(s.rx_drops == static_drops + 1);
+    assert(!memcmp(s.neighbor, s.target.neighbor_mac, MAC_ADDR_LEN));
+
+    /* A configured MAC never answers an ARP request for our address. */
+    uint8_t static_request[60];
+    memcpy(static_request, static_reply, sizeof static_request);
+    write_be16(static_request + 20, 1);
+    write_be32(static_request + 28, 0xc0000202);
+    write_be32(static_request + 38, 0xc0000201);
+    memset(static_request + 32, 0, 6);
+    unsigned static_request_sends = sends;
+    unsigned static_request_drops = s.rx_drops;
+    net_ethernet_receive(&s, static_request, sizeof static_request);
+    assert(sends == static_request_sends && s.rx_drops == static_request_drops + 1);
+
+    /* Link-up clears the reply limiter. */
+    s.arp_reply_deadline = 123;
+    net_link_up_reset(&s);
+    assert(s.arp_reply_deadline == 0);
+
+    puts("Packets: Ethernet padding, independent IPv4/odd UDP checksums, ARP validation, duplicate address, "
+         "gateway, expiry/retries, static neighbours and send backoff passed");
 }

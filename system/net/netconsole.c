@@ -228,13 +228,19 @@ static size_t append_uint(char *out, uint32_t value)
 static void loss_record(net_interface_t *n, uint32_t lost, uint64_t now)
 {
     uint32_t total = lost;
+    net_udp_frame_t *frame = net_interface_udp_frame(n);
+    if (!frame) {
+        n->loss_deadline = net_deadline(now, NET_LOSS_REPORT_MS);
+        return;
+    }
     bool locked = loss_lock(n);
     uint32_t ts_ds = __atomic_load_n(&n->loss_ts_ds, __ATOMIC_RELAXED);
     bool ts_valid = __atomic_load_n(&n->loss_ts_valid, __ATOMIC_RELAXED);
     if (locked) {
         loss_unlock(n);
     }
-    char record[LOSS_RECORD_SIZE] = LOSS_PREFIX;
+    char *record = (char *)frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET;
+    memcpy(record, LOSS_PREFIX, sizeof(LOSS_PREFIX) - 1);
     size_t length = sizeof(LOSS_PREFIX) - 1;
     if (ts_valid) {
         length += append_uint(record + length, ts_ds / 10);
@@ -248,7 +254,7 @@ static void loss_record(net_interface_t *n, uint32_t lost, uint64_t now)
     length += append_uint(record + length, lost);
     record[length++] = '\r';
     record[length++] = '\n';
-    if (net_udp_send(n, record, length)) {
+    if (net_udp_frame_begin(n, frame) && net_udp_frame_send(n, frame, length)) {
         __atomic_store_n(&n->loss_reported, total, __ATOMIC_RELAXED);
         /* The timestamp belonged to the records just reported, unless newer losses arrived while this record was being sent. */
         if (loss_lock(n)) {
@@ -264,15 +270,12 @@ static void loss_record(net_interface_t *n, uint32_t lost, uint64_t now)
     n->loss_deadline = net_deadline(now, NET_LOSS_REPORT_MS);
 }
 
-void net_queue_service(net_interface_t *n)
+void net_queue_service(net_interface_t *n, uint64_t now)
 {
     /* A down link cannot drain; leave the queue intact instead of counting
-     * a failed send attempt on every poll. */
-    if (!n->link_up) {
-        return;
-    }
-    uint64_t now = net_now();
-    if (net_send_blocked(n, now)) {
+     * a failed send attempt on every poll.  The caller supplies one service
+     * timestamp per pass so all pacing decisions agree. */
+    if (net_interface_tx_gated(n, now)) {
         return;
     }
     net_queue_t *q = queue(n);
