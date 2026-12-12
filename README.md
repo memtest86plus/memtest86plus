@@ -861,6 +861,7 @@ Tested and working:
     modules' SPD data in the device tree
   * The CPU temperature (the hottest core), and the memory bandwidth
     measurement
+  * A vector (VSX) kernel for test 5, using POWER8 instructions
   * NUMA-aware testing, using the chips the device tree says the CPUs and
     memory belong to (in QEMU only: see below)
 
@@ -877,7 +878,6 @@ Not supported yet, or known limitations:
   * There is no display on add-in graphics cards
   * The first 64KB of memory (which holds the exception vectors) is not tested
   * No ECC error reporting, and no memory module temperatures
-  * Test 5 uses scalar code only (no VSX kernel)
   * Guests of a hypervisor (pseries / PowerVM / KVM) are not supported
 
 ## Code Contributions

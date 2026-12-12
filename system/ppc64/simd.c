@@ -14,8 +14,8 @@ simd_tier_t simd_tier = SIMD_NONE;
 
 void simd_init(void)
 {
-    // There are no vector (VSX) kernels for this architecture yet, and the
-    // startup code doesn't enable the vector facilities, so use the scalar
-    // code paths.
-    simd_tier = SIMD_NONE;
+    // The vector kernels use the AltiVec and VSX instructions of POWER8
+    // (Power ISA 2.07). The program is built for POWER8 or later, and the
+    // startup code makes those facilities available on every CPU.
+    simd_tier = SIMD_VSX;
 }

@@ -98,6 +98,7 @@ TST_OBJS = tests/addr_walk1.o \
            tests/mov_inv_fixed.o \
            tests/mov_inv_rng.o \
            tests/vec_prsg.o \
+           tests/ppc64/vec_prsg_vsx.o \
            tests/mov_inv_walk1.o \
            tests/own_addr.o \
            tests/rowhammer.o \
@@ -149,6 +150,10 @@ lib/%.o: ../../lib/%.c
 tests/%.o: CFLAGS += -Werror=stack-usage=1024
 tests/%.o: ../../tests/%.c
 	@mkdir -p tests
+	$(CC) -c $(CFLAGS) $(OPT_FAST) $(INC_DIRS)  -o $@ $< -MMD -MP -MT $@ -MF $(@:.o=.d)
+
+tests/ppc64/%.o: ../../tests/ppc64/%.c
+	@mkdir -p tests/ppc64
 	$(CC) -c $(CFLAGS) $(OPT_FAST) $(INC_DIRS)  -o $@ $< -MMD -MP -MT $@ -MF $(@:.o=.d)
 
 app/main.o: CFLAGS += -Werror=stack-usage=8192
