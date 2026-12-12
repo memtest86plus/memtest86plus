@@ -656,7 +656,7 @@ static void intel_empty_rx ( struct intel_nic *intel ) {
  * @v netdev		Network device
  * @ret rc		Return status code
  */
-static int intel_hw_open ( struct net_device *netdev ) {
+static __unused int intel_hw_open ( struct net_device *netdev ) {
 	struct intel_nic *intel = netdev->priv;
 	union intel_receive_address mac;
 	uint32_t fextnvm11;
@@ -734,7 +734,7 @@ if ( netdev_rx_enabled(netdev) ) {
  *
  * @v netdev		Network device
  */
-static void intel_hw_close ( struct net_device *netdev ) {
+static __unused void intel_hw_close ( struct net_device *netdev ) {
 	struct intel_nic *intel = netdev->priv;
 
 	/* Disable receiver */
@@ -879,7 +879,7 @@ static void intel_poll_rx ( struct net_device *netdev ) {
  *
  * @v netdev		Network device
  */
-static void intel_hw_poll ( struct net_device *netdev ) {
+static __unused void intel_hw_poll ( struct net_device *netdev ) {
 	struct intel_nic *intel = netdev->priv;
 	uint32_t icr;
 
@@ -1249,7 +1249,7 @@ static struct pci_driver intel_driver __pci_driver __unused = {
 };
 
 /* memtest86+ adaptation: expose the polled hardware probe to the memtest shim. */
-static const struct pci_device_id *intel_hw_id ( uint16_t vendor, uint16_t device ) {
+static __unused const struct pci_device_id *intel_hw_id ( uint16_t vendor, uint16_t device ) {
 	unsigned int i;
 
 	for ( i = 0 ; i < ( sizeof ( intel_nics ) / sizeof ( intel_nics[0] ) ) ; i++ ) {
@@ -1259,10 +1259,10 @@ static const struct pci_device_id *intel_hw_id ( uint16_t vendor, uint16_t devic
 	return NULL;
 }
 
-static int intel_hw_probe ( struct pci_device *pci ) {
+static __unused int intel_hw_probe ( struct pci_device *pci ) {
 	return intel_probe ( pci );
 }
 
-static void intel_hw_remove ( struct pci_device *pci ) {
+static __unused void intel_hw_remove ( struct pci_device *pci ) {
 	intel_remove ( pci );
 }

@@ -79,3 +79,145 @@ jobs:
             exit 0
           fi
           make -j 2 CC="${{matrix.compiler}}" iso
+
+      - name: Verify disabled networking footprint
+        run: |
+          arch="${{ matrix.arch }}"
+          if [ "$arch" = la64 ]; then arch=loongarch64; fi
+          python3 tests/net/footprint.py build/$arch/memtest_shared --expect-disabled
+
+  network-hosted:
+    name: Networking hosted tests (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v7
+      - run: make -C tests/net sanitize CC=${{ matrix.compiler }}
+      - name: Verify pinned upstream imports
+        run: |
+          mkdir -p /tmp/ipxe
+          curl -fsSL https://github.com/ipxe/ipxe/archive/8a310fe62dba99269ce4e73e4f4b2f2ae9f8e83b.tar.gz | tar xz -C /tmp/ipxe --strip-components=1
+          python3 tests/net/check_provenance.py --upstream /tmp/ipxe
+      - name: mtqemu helper tests
+        run: |
+          python3 -m unittest discover -s tools/tests -v
+          python3 tools/mttrace.py network --help >/dev/null
+          python3 tools/mttrace.py serial --help >/dev/null
+          python3 tools/mtqemu.py net --help >/dev/null
+
+  network-build:
+    name: Networking ${{ matrix.arch }} ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [i586, x86_64]
+        profile: [core, intel, realtek, skge, sky2, tg3, bnxt, intelx, marvell, all, diag-subset, diag-all]
+        include:
+          - {profile: core, drivers: ""}
+          - {profile: intel, drivers: intel}
+          - {profile: realtek, drivers: realtek}
+          - {profile: skge, drivers: skge}
+          - {profile: sky2, drivers: sky2}
+          - {profile: tg3, drivers: tg3}
+          - {profile: bnxt, drivers: bnxt}
+          - {profile: intelx, drivers: intelx}
+          - {profile: marvell, drivers: marvell}
+          - {profile: all, drivers: "intel realtek skge sky2 tg3 bnxt intelx marvell"}
+          - {profile: diag-subset, drivers: "intel tg3", diags: tg3}
+          - {profile: diag-all, drivers: "intel realtek skge sky2 tg3 bnxt intelx marvell", diags: "intel realtek skge sky2 tg3 bnxt intelx marvell"}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Build disabled baseline, then selected drivers without cleaning
+        run: |
+          make -C build/${{ matrix.arch }} -j2 NETWORK=0
+          cp build/${{ matrix.arch }}/memtest_shared /tmp/baseline.elf
+          make -C build/${{ matrix.arch }} -j2 NETWORK=1 NET_RX=1 NET_DRIVERS="${{ matrix.drivers }}" NET_DRIVERS_DIAGS="${{ matrix.diags }}"
+          mkdir -p network-artifacts
+          cp build/${{ matrix.arch }}/mt86plus network-artifacts/
+          cp build/${{ matrix.arch }}/memtest_shared network-artifacts/
+          python3 tests/net/footprint.py build/${{ matrix.arch }}/memtest_shared --image build/${{ matrix.arch }}/mt86plus --baseline /tmp/baseline.elf --reservations > network-artifacts/footprint.json
+          make -C build/${{ matrix.arch }} -j2 NETWORK=0
+          python3 tests/net/footprint.py build/${{ matrix.arch }}/memtest_shared --expect-disabled
+      - uses: actions/upload-artifact@v4
+        with:
+          name: network-${{ matrix.arch }}-${{ matrix.profile }}
+          path: network-artifacts/
+
+  network-rxless:
+    name: Receive-less default ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [i586, x86_64]
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Build the default receive-less image
+        run: |
+          make -C build/${{ matrix.arch }} -j2 NETWORK=1 NET_DRIVERS="intel realtek skge sky2 tg3 intelx marvell"
+          grep -q '#define CONFIG_NET_RX 0' build/${{ matrix.arch }}/network_config.h
+          python3 tests/net/footprint.py build/${{ matrix.arch }}/memtest_shared --image build/${{ matrix.arch }}/mt86plus --reservations > footprint-rxless.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: footprint-${{ matrix.arch }}-rxless
+          path: footprint-rxless.json
+
+  network-qemu:
+    name: QEMU ${{ matrix.arch }} ${{ matrix.nic }} ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [i586, x86_64]
+        nic: [e1000, igb, rtl8139]
+        mode: [log, console]
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib qemu-system-x86
+      - run: make -C build/${{ matrix.arch }} -j2 NETWORK=1 NET_RX=1 NET_DRIVERS="intel realtek"
+      - name: Capture wire output, serial coexistence and image relocation
+        run: |
+          python3 tools/mtqemu.py net --arch ${{ matrix.arch }} --qemu qemu-system-x86_64 --image build/${{ matrix.arch }}/mt86plus --elf build/${{ matrix.arch }}/memtest_shared --nic ${{ matrix.nic }} --net-mode ${{ matrix.mode }} --output-dir network-capture
+      - name: Multiple targets and explicit gateway
+        if: matrix.arch == 'x86_64' && matrix.nic == 'e1000' && matrix.mode == 'log'
+        run: |
+          python3 tools/mtqemu.py net --arch x86_64 --image build/x86_64/mt86plus --elf build/x86_64/memtest_shared --net-targets 2 --net-gateway --output-dir network-multiple
+      - name: DMAR/IOMMU parser regression (e1000e)
+        if: matrix.arch == 'x86_64' && matrix.nic == 'e1000' && matrix.mode == 'log'
+        run: |
+          python3 tools/mtqemu.py net --arch x86_64 --image build/x86_64/mt86plus --elf build/x86_64/memtest_shared --nic e1000e --net-iommu --net-mode log --output-dir network-iommu
+      - name: rtl8139 two ports and packet capture
+        if: matrix.arch == 'x86_64' && matrix.nic == 'rtl8139' && matrix.mode == 'log'
+        run: |
+          python3 tools/mtqemu.py net --arch x86_64 --image build/x86_64/mt86plus --elf build/x86_64/memtest_shared --nic rtl8139 --net-targets 2 --net-gateway --net-pcap --net-mode log --output-dir network-rtl8139
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capture-${{ matrix.arch }}-${{ matrix.nic }}-${{ matrix.mode }}
+          path: |
+            network-capture/
+            network-multiple/
+            network-iommu/
+            network-rtl8139/
+
+  network-qemu-rxless:
+    name: QEMU x86_64 receive-less static target
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib qemu-system-x86
+      - name: Build the default receive-less image
+        run: make -C build/x86_64 -j2 NETWORK=1 NET_DRIVERS="intel realtek"
+      - name: Static next-hop with the short command line
+        run: |
+          python3 tools/mtqemu.py net --arch x86_64 --image build/x86_64/mt86plus --elf build/x86_64/memtest_shared --nic e1000e --net-short --net-static --net-mode log --output-dir network-rxless
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capture-x86_64-rxless
+          path: network-rxless/

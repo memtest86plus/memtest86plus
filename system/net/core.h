@@ -82,7 +82,7 @@ typedef struct net_interface {
     volatile bool link_event_lock;
 } net_interface_t;
 
-_Static_assert(sizeof(net_interface_t) <= 768, "interface state stays compact");
+_Static_assert(sizeof(net_interface_t) <= 832, "interface state stays compact");
 
 /* A static next-hop MAC removes both ARP and the receive path. */
 static inline bool net_interface_rx_enabled(const net_interface_t *interface)

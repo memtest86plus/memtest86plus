@@ -15,7 +15,7 @@ ifeq ($(NETWORK),1)
     $(error NETWORK=1 currently requires i586, x86_64, aarch64 or loongarch64)
   endif
 endif
-NET_AVAILABLE_DRIVERS := intel realtek skge sky2 tg3
+NET_AVAILABLE_DRIVERS := intel realtek skge sky2 tg3 bnxt intelx marvell
 ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)),)
   $(error Unavailable NET_DRIVERS: $(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)))
 endif
@@ -24,6 +24,13 @@ ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS_DIAGS)),)
 endif
 ifneq ($(filter-out $(NET_DRIVERS),$(NET_DRIVERS_DIAGS)),)
   $(error NET_DRIVERS_DIAGS must be a subset of NET_DRIVERS: $(filter-out $(NET_DRIVERS),$(NET_DRIVERS_DIAGS)))
+endif
+ifeq ($(NETWORK),1)
+  ifeq ($(NET_RX),0)
+    ifneq ($(filter bnxt,$(NET_DRIVERS) $(NET_DRIVERS_DIAGS)),)
+      $(error bnxt requires NET_RX=1)
+    endif
+  endif
 endif
 NET_OBJS :=
 IPXE_COMPAT_OBJS :=
@@ -49,6 +56,18 @@ ifeq ($(NETWORK),1)
   endif
   ifneq ($(filter tg3,$(NET_DRIVERS)),)
     NET_OBJS += system/net/drivers/tg3/tg3_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter bnxt,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/bnxt/bnxt_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter intelx,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/intelx/intelx_memtest.o
+    IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
+  endif
+  ifneq ($(filter marvell,$(NET_DRIVERS)),)
+    NET_OBJS += system/net/drivers/marvell/marvell_memtest.o
     IPXE_COMPAT_OBJS += system/net/ipxe/ipxe_compat.o
   endif
   NET_OBJS += $(sort $(IPXE_COMPAT_OBJS))

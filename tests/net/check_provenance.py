@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 
-PIN = '1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd'
+PIN = '8a310fe62dba99269ce4e73e4f4b2f2ae9f8e83b'
 
 LOCAL_PATHS = {
     'intel.c': 'drivers/intel/intel_hw.c',
@@ -20,8 +20,19 @@ LOCAL_PATHS = {
     'tg3/tg3.h': 'drivers/tg3/tg3.h',
     'tg3/tg3_hw.c': 'drivers/tg3/tg3_hw.c',
     'tg3/tg3_phy.c': 'drivers/tg3/tg3_phy.c',
+    'intelx.c': 'drivers/intelx/intelx_hw.c',
+    'intelx.h': 'drivers/intelx/intelx_hw.h',
     'sky2.c': 'drivers/sky2/sky2_hw.c',
     'sky2.h': 'drivers/sky2/sky2_hw.h',
+    'bnxt/bnxt.c': 'drivers/bnxt/bnxt_hw.c',
+    'bnxt/bnxt.h': 'drivers/bnxt/bnxt_hw.h',
+    'bnxt/bnxt_hsi.h': 'drivers/bnxt/bnxt_hsi.h',
+    'marvell/aqc1xx.c': 'drivers/marvell/aqc1xx_hw.c',
+    'marvell/aqc1xx.h': 'drivers/marvell/aqc1xx_hw.h',
+    'marvell/atl_hw.c': 'drivers/marvell/atl_hw.c',
+    'marvell/atl_hw.h': 'drivers/marvell/atl_hw.h',
+    'marvell/atl2_hw.c': 'drivers/marvell/atl2_hw.c',
+    'marvell/atl2_hw.h': 'drivers/marvell/atl2_hw.h',
     '../../include/mii.h': 'ipxe/mii_regs.h',
     '../../include/ipxe/mii.h': 'ipxe/mii.h',
     'mii.c': 'ipxe/mii.c',

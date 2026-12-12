@@ -42,7 +42,7 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
 } > network_config.h.tmp
 {
     echo '/* Numeric build selectors, no pointer registry. */'
-    for driver in intel realtek skge sky2 tg3; do
+    for driver in intel realtek skge sky2 tg3 bnxt intelx marvell; do
         enabled=0
         if [ "$network" = 1 ]; then
             for selected in $drivers; do
@@ -71,8 +71,8 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
         done
         printf '\n'
     }
-    emit_list NET_DRIVER_LIST "$drivers" intel realtek skge sky2 tg3
-    emit_list NET_DRIVER_DIAG_LIST "$diags" intel realtek skge sky2 tg3
+    emit_list NET_DRIVER_LIST "$drivers" intel realtek skge sky2 tg3 bnxt intelx marvell
+    emit_list NET_DRIVER_DIAG_LIST "$diags" intel realtek skge sky2 tg3 bnxt intelx marvell
 } > network_drivers.h.tmp
 changed=0
 for file in network_config.h network_drivers.h; do

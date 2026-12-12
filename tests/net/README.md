@@ -7,22 +7,25 @@ make -C tests/net check
 make -C tests/net sanitize CC=clang
 python3 tests/net/check_provenance.py
 python3 tests/net/check_provenance.py --upstream /path/to/pinned/ipxe
+python3 tests/net/upstream_diffs.py
 ```
 
 The suites exercise numeric PCI discovery, resource rollback and malformed
 capability/BAR fixtures; memory-map/heap/DMA bounds; UC aliases and neighbouring
 RAM; parser limits; independent packet checksum fixtures; serial MTLOG bytes;
 queue overflow and locking; ownership, relocation, deadlines and stop failures;
-ANSI rendering and publication order. The re-imported Intel and Realtek
-fixtures model register and ring behavior; the tg3, skge and sky2 fixtures keep
-match, budget and failure-path coverage without emulating a full device. Normal
-hosted assertions are used. The MTLOG version fixture is generated from
+ANSI rendering and publication order. The re-imported Intel, IntelX and Realtek
+fixtures model register and ring behavior; the tg3, skge, sky2, bnxt and
+Marvell fixtures keep match, budget and failure-path coverage without emulating
+a full device. Normal hosted assertions are used. The MTLOG version fixture is
+generated from
 `app/version.h`, so no architecture-generated header is required.
 
 The provenance check validates the lock, GPL/BSD notices, imported-file
 mapping and tg3 firmware exclusion. With `--upstream`, it also compares the original source
 bytes to the recorded SHA256 hashes. It never downloads or executes upstream
-code itself.
+code itself. `upstream_diffs.py` regenerates the review diffs and README under
+`networking_work/upstream-diffs/` from the pinned `ipxe/` tree.
 
 For integration, build an x86 image and run QEMU's loopback socket network.
 `tools/mtqemu.py net` uses the reusable `PacketServer` from `tools/mtnet.py`;
@@ -73,7 +76,7 @@ suspend and failed-stop quarantine are additionally covered by hosted tests.
 Outputs are `result.json`, `frames.bin` (network-order length-prefixed Ethernet
 frames), `udp.bin`, `serial.log`, `qemu.stderr`, optional `capture-nN.pcap` and
 `trace.log`. These are emulation results, not physical-adapter evidence. QEMU
-does not emulate the imported tg3, skge or sky2 drivers.
+does not emulate the imported tg3, skge, intelx, sky2, bnxt or marvell drivers.
 
 For a physical or VFIO NIC, use `tools/mttrace.py network` on the peer; it is
 passive and relies on the host OS/router for ARP:
@@ -95,7 +98,7 @@ python3 tests/net/footprint.py /tmp/disabled.elf --expect-disabled
 the console/log arena fits it.
 
 CI preserves the four ordinary disabled builds and adds GCC/Clang sanitizer
-runs, a two-architecture enabled-driver matrix, reverse configuration
+runs, a two-architecture/nine-profile enabled matrix, reverse configuration
 switches without cleaning, upstream hash checks and QEMU captures.
 
 Local macOS validation uses Clang's Linux targets, LLD and GNU objcopy/size/nm.

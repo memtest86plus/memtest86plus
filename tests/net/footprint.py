@@ -117,6 +117,9 @@ def reservations(cc, rx=0):
         'skge': ('skge_memtest', 'SKGE_MEMORY_BUDGET'),
         'sky2': ('sky2_memtest', 'SKY2_MEMORY_BUDGET'),
         'tg3': ('tg3_memtest', 'TG3_MEMORY_BUDGET'),
+        'bnxt': ('bnxt_memtest', 'BNXT_MEMORY_BUDGET'),
+        'intelx': ('intelx_memtest', 'INTELX_MEMORY_BUDGET'),
+        'marvell': ('marvell_memtest', 'MARVELL_MEMORY_BUDGET'),
     }
     with tempfile.TemporaryDirectory() as temp:
         temp = Path(temp)
@@ -129,6 +132,8 @@ def reservations(cc, rx=0):
         sizes = {}
         budgets = {}
         for name, (base, budget_name) in probes.items():
+            if rx == 0 and name == 'bnxt':
+                continue
             source = temp / f'{name}.c'
             source.write_text(
                 '#include <stdio.h>\n'
@@ -169,7 +174,7 @@ def main():
                 fields = line.split()
                 if fields[:2] == ['#define', 'CONFIG_NET_RX'] and len(fields) == 3:
                     rx = int(fields[2])
-    if args.expect_disabled and any(name.startswith(('net_', 'intel_memtest_start', 'realtek_memtest_start', 'skge_memtest_start', 'sky2_memtest_start', 'tg3_memtest_start')) for name in elf.symbols()):
+    if args.expect_disabled and any(name.startswith(('net_', 'intel_memtest_start', 'realtek_memtest_start', 'skge_memtest_start', 'sky2_memtest_start', 'tg3_memtest_start', 'bnxt_memtest_start', 'intelx_memtest_start', 'marvell_memtest_start')) for name in elf.symbols()):
         raise SystemExit('disabled image contains networking symbols')
     if args.baseline:
         baseline = Elf(args.baseline).report()

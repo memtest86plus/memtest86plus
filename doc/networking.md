@@ -5,7 +5,7 @@ LoongArch64. Ordinary builds use `NETWORK=0`, omit network objects and retain
 the serial console. Enable only the driver families you need:
 
 ```sh
-make -C build/x86_64 NETWORK=1 NET_RX=1 NET_DRIVERS="intel realtek skge sky2 tg3"
+make -C build/x86_64 NETWORK=1 NET_RX=1 NET_DRIVERS="intel realtek skge sky2 tg3 bnxt intelx marvell"
 make -C build/i586 NETWORK=1 NET_RX=1 NET_DRIVERS=intel
 make -C build/aarch64 NETWORK=1 NET_RX=1 NET_DRIVERS="intel realtek"
 make -C build/loongarch64 NETWORK=1 NET_RX=1 NET_DRIVERS=realtek
@@ -16,13 +16,16 @@ make -C build/x86_64 NETWORK=1 NET_DRIVERS=intel
 `NET_RX` is 0 by default: ARP and Ethernet receive are compiled out, and
 `netdev_rx()` only frees incoming buffers. Every target must then carry an
 explicit next-hop MAC using the `@MAC` grammar below. `NET_RX=1` enables the
-stack receive path; when receive is off, the intel, realtek, skge, sky2 and tg3
-drivers also skip RX ring/buffer allocation and leave the receiver and RX DMA
-disabled. With receive enabled, each interface drains its RX ring at most
-once per millisecond; TX and link polling keep the normal service cadence.
-Intel and Realtek adapters accept only their configured MAC and broadcast
-frames, so foreign unicast/multicast traffic stays out of the DMA rings and
-the stack.
+stack receive path; when receive is off, the intel, intelx, realtek, marvell,
+skge, sky2 and tg3 drivers also skip RX ring/buffer allocation and leave the
+receiver and RX DMA disabled. With receive enabled, each interface drains its
+RX ring at most once per millisecond; TX and link polling keep the normal
+service cadence. Intel, IntelX, Realtek and Marvell adapters accept only their
+configured MAC and broadcast frames, so foreign unicast/multicast traffic stays
+out of the DMA rings and the stack. bnxt is not available with `NET_RX=0`: its
+firmware-driven RX bring-up cannot yet be skipped, so selecting bnxt in an
+RX-less build is rejected at configuration time. Use `NET_RX=1` when ARP or a
+bnxt controller must be supported.
 
 An empty `NET_DRIVERS` builds the protocol core without hardware drivers.
 `NET_DRIVERS_DIAGS` is empty by default and must be a subset of `NET_DRIVERS`;
@@ -101,21 +104,29 @@ after the inventory line. It repeats `pci`, `id` and `driver`, then carries
 `diag` as 16 comma-separated, zero-padded 32-bit hexadecimal words. The record
 is omitted when every word is zero. For `intel`, the words cover driver flags,
 control/status/filter registers, RX/TX ring head/tail positions, DMA addresses,
-producer/consumer indexes and ring control. For `skge`, they cover chip/PHY
+producer/consumer indexes and ring control. For `intelx`, the words cover
+control, link, receive, transmit and filter registers, ring head/tail
+positions, ring DMA addresses, producer/consumer indexes, and driver flags.
+For `skge`, they cover chip/PHY
 identity, RAM and interrupt configuration, control/GPIO/MAC registers, link
 settings, ring DMA and TX/RX ring indexes. For `sky2`, they cover chip flags,
 TX/RX indexes, receive data size, LE and status-ring DMA, link/flow state,
 first TX/RX ring DMA, and control/GPIO registers. For `tg3`, they cover
 PCI/PHY identity, link configuration and active state, MAC/MI/RX/TX/GRC/DMA
-control, TX/RX indexes, and the TX DMA mapping. All snapshots are read-only and
-do not reset devices, issue firmware commands or read write-one-to-clear
-interrupt status.
+control, TX/RX indexes, and the TX DMA mapping. For `bnxt`, they cover cached
+chip and port identity, HWRM status, link state, ring indexes and counts, and
+the transmit DMA address. The `bnxt` snapshot does not issue HWRM commands. For
+Marvell AQC107/AQC113, the words cover backend and PCI revision, link and
+firmware status, chip identity, ring DMA addresses and indexes, DMA
+receive/transmit counters, RX drop and MAC error counters, cached link state
+and mailbox address. All snapshots are read-only and do not reset devices,
+issue firmware commands or read write-one-to-clear interrupt status.
 
 Link transitions are reported as separate MTLOG records:
 
 ```text
-MTLOG ts=7.4 ev=netlinkup pci=0000:01:00.0 id=8086:1528 driver=intel link_ms=7450
-MTLOG ts=95.2 ev=netlinkdown pci=0000:02:00.0 id=8086:1563 driver=intel link_ms=95230
+MTLOG ts=7.4 ev=netlinkup pci=0000:01:00.0 id=8086:1528 driver=intelx link_ms=7450
+MTLOG ts=95.2 ev=netlinkdown pci=0000:02:00.0 id=8086:1563 driver=intelx link_ms=95230
 ```
 
 `link_ms` is the millisecond offset from the start log record. The `ts=` prefix
@@ -224,7 +235,7 @@ the other capability bits but leaves the enable bit clear, so a stale vector
 cannot write into memory that memtest now owns.
 
 The imported drivers are pinned to iPXE
-`1fa3091dce0609b90e7b79fa16b57b1d11e6b7bd` and use the layout described in
+`8a310fe62dba99269ce4e73e4f4b2f2ae9f8e83b` and use the layout described in
 [driver provenance](../system/net/PROVENANCE.md). This branch contains only
 that re-imported layout; the old flat drivers remain on comparison
 branches. The tg3 BCM5701 A0 firmware
@@ -246,25 +257,31 @@ produce a misleading successful report. `--baseline` reports the difference
 from a disabled build. `--reservations` compiles a hosted size probe; its RAM
 model is separate from image/BSS bytes and labels the host pointer width.
 
-On the validated Clang23/LLD21 x86_64 all-driver build, networking adds
-runtime relocation entries and relocated pointer slots. The following 64-bit
-arena budgets include interface state, alignment allowance and, for log mode,
-thirty-two records:
+All-driver builds carry runtime relocation entries and relocated pointer slots;
+`footprint.py` reports the exact counts for the build under test. The following
+64-bit arena budgets include interface state, alignment allowance and, for log
+mode, thirty-two records:
 
 | Driver | Console arena | Log arena | Budget |
 |---|---:|---:|---:|
 | Intel | 84 KiB | 92 KiB | 96 KiB |
 | Realtek | 84 KiB | 92 KiB | 96 KiB |
 | skge | 80 KiB | 88 KiB | 96 KiB |
-| tg3 | 128 KiB | 136 KiB | 144 KiB |
 | sky2 | 88 KiB | 100 KiB | 100 KiB |
+| tg3 | 128 KiB | 136 KiB | 144 KiB |
+| bnxt | 84 KiB | 92 KiB | 128 KiB |
+| Intel 10G | 84 KiB | 92 KiB | 96 KiB |
+| Marvell AQtion | 80 KiB | 88 KiB | 96 KiB |
 
 Add one shared runtime page, MMIO metadata pages and one 4 KiB table per
 boundary/register 2 MiB block needing a split. Reservations occur on demand;
 failed reservations remain excluded. tg3 retains 512-entry hardware rings
 with eight packet buffers. sky2 and skge are limited to port 0 and one logical
-interface per BDF. Compiler, target ABI and selected hardware affect
-measurements.
+interface per BDF; bnxt uses one CQ/NQ/TX/RX queue and claims physical
+functions only (SR-IOV Virtual Functions are rejected). Marvell AQtion keeps one
+64-entry TX/RX ring pair but posts 16 receive buffers to preserve transmit
+buffers in the shared compatibility pool. Compiler, target ABI and selected
+hardware affect measurements.
 
 The local validation passes hosted assertions and ASan/UBSan, all enabled
 driver profiles on both x86 architectures, configuration switches without
@@ -284,5 +301,6 @@ rtl8139. Preliminary physical coverage exists for sky2 on a Marvell 88E8055
 selection and MTLOG startup were verified. The first run exposed startup queue
 loss caused by ARP retries before link-up; link-aware ARP and timestamped loss
 reporting are now implemented. A fresh run from the folded build, including a
-start with the cable disconnected, remains pending. tg3 and skge have build and
-hosted coverage only.
+start with the cable disconnected, remains pending. tg3, skge, IntelX, bnxt and
+Marvell have build and hosted coverage only; there is no QEMU model for
+AQtion.

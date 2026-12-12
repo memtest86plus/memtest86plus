@@ -265,7 +265,7 @@ recognised:
     * used with serial or network log output; 0 = unlimited (default)
   * netconsole=*target* or nc=*target*
     * optional static IPv4 UDP logging or ANSI console output, built with
-      `NETWORK=1 NET_DRIVERS="intel realtek skge sky2 tg3"` on i586/x86_64;
+      `NETWORK=1 NET_DRIVERS="intel realtek skge sky2 tg3 bnxt intelx marvell"` on i586/x86_64;
       add `NET_DRIVERS_DIAGS="intel tg3"` to enable driver diagnostic snapshots
     * use `netconsole=list` or `nc=list` to list Ethernet controller PCI BDFs
       (`driver=none` means unsupported), then for example

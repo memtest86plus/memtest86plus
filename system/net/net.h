@@ -26,7 +26,7 @@
 #define NET_INFO_MAX 16
 
 /* Driver-specific diagnostic words captured after controller start. */
-#define NET_DIAG_WORDS 16
+#define NET_DIAG_WORDS 32
 
 typedef struct {
     uint8_t index;

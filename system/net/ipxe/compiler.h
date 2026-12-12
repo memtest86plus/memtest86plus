@@ -49,6 +49,7 @@ static inline const char *strerror(int rc) {
 #define DBGC_HDA(ctx, offset, data, len) do { \
     (void)(ctx); (void)(offset); (void)(data); (void)(len); \
 } while (0)
+#define DBGC2_HDA(ctx, offset, data, len) DBGC_HDA(ctx, offset, data, len)
 
 typedef uint64_t physaddr_t;
 
