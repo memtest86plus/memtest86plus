@@ -2,7 +2,7 @@ CC ?= cc
 CFLAGS ?= -O1 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wshadow -fno-builtin -DNET_HOSTED -DCONFIG_NETWORKING=1 -include test_rx.h
 CPPFLAGS += -I../../system/net -I.
-TESTS := test_pci test_resources test_dma test_mmio test_config
+TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets
 .PHONY: all check clean
 all: $(TESTS)
 check: all
@@ -22,5 +22,18 @@ test_dma: test_dma.c ../../system/net/dma.c
 test_mmio: test_mmio.c ../../system/net/mmio.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
 
-test_config: test_config.c ../../system/net/config.c ../../lib/parse.c
+test_config: test_config.c ../../system/net/config.c ../../system/net/ethernet.c ../../lib/parse.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
+
+test_config_rxless: test_config_rxless.c ../../system/net/config.c ../../system/net/ethernet.c ../../lib/parse.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DCONFIG_NET_RX=0 -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
+
+test_packets: test_packets.c ../../system/net/ethernet.c ../../system/net/arp.c ../../system/net/ipv4.c ../../system/net/udp.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ -o $@
+
+# Darwin and ELF linkers both discard unrelated code from these fixtures.
+ifeq ($(shell uname -s),Darwin)
+DEAD_STRIP := -Wl,-dead_strip
+else
+DEAD_STRIP := -Wl,--gc-sections
+endif

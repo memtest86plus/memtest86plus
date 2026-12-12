@@ -4,7 +4,9 @@
 #include "pci.h"
 #include "../../lib/parse.h"
 #include "../../lib/string.h"
-#include "mac.h"
+#include "ethernet.h"
+#include "ipv4.h"
+#include "net.h"
 
 #define LIST_OPTION "list"
 #define NET_UDP_PORT_MAX 65535u
@@ -136,8 +138,7 @@ static bool ip_address(parse_t *p, uint32_t *ip)
     }
     /* Reject 0.0.0.0, broadcast, multicast/reserved and loopback. Other 0/8
      * addresses remain accepted for compatibility. */
-    if (!parsed || !result || result == UINT32_MAX || (result >> 28) >= 14 ||
-        (result >> 24) == 127) {
+    if (!parsed || !net_ipv4_unicast(result)) {
         *p = saved;
         return false;
     }
@@ -239,6 +240,13 @@ bool net_config_parse(const char *value, size_t length)
     if (p.position != length) {
         goto invalid;
     }
+#if !CONFIG_NET_RX
+    /* Without a receive path there is no ARP, so every target needs an
+     * explicit next-hop address. */
+    if (!target->neighbor_static) {
+        goto invalid;
+    }
+#endif
     /* A target cannot use its own address as source, destination or gateway. */
     if (target->source_ip == target->destination_ip ||
         (target->gateway_ip && (target->gateway_ip == target->source_ip || target->gateway_ip == target->destination_ip))) {

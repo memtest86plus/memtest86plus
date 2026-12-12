@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include "dma.h"
+#include "packet.h"
+#include "../acpi.h"
 #include "../heap.h"
 #include "../vmem.h"
 #include "../memsize.h"
 #include "../../lib/string.h"
-#include "../acpi.h"
+
 
 /* ACPI table header plus the fixed part of the DMAR/IVRS table. */
 typedef struct __attribute__((packed)) {
@@ -96,11 +98,6 @@ uint64_t net_arena_dma(const net_arena_t *a, uint32_t offset)
     return offset < a->size && offset <= UINT64_MAX - a->physical ? a->physical + offset : 0;
 }
 
-static uint16_t le16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | (p[1] << 8));
-}
-
 static bool add_iommu_unit(net_iommu_t *desc, uint64_t base)
 {
     if (!base) {
@@ -130,13 +127,13 @@ bool net_dmar_parse(const uint8_t *table, uint32_t length, net_iommu_t *desc)
         return false;
     }
     uint32_t declared;
-    memcpy(&declared, table + 4, 4);
+    declared = read_le32(table + 4);
     if (declared != length || memcmp(table, "DMAR", 4) != 0) {
         return false;
     }
     for (uint32_t off = sizeof(dmar_header_t); off <= length - 4;) {
-        uint16_t type = le16(table + off);
-        uint16_t sub_len = le16(table + off + 2);
+        uint16_t type = read_le16(table + off);
+        uint16_t sub_len = read_le16(table + off + 2);
         if (sub_len < 4 || sub_len > length - off) {
             goto fail;
         }
@@ -145,7 +142,7 @@ bool net_dmar_parse(const uint8_t *table, uint32_t length, net_iommu_t *desc)
                 goto fail;
             }
             uint64_t base;
-            memcpy(&base, table + off + 8, 8);
+            base = read_le64(table + off + 8);
             if (!add_iommu_unit(desc, base)) {
                 goto fail;
             }
@@ -185,13 +182,13 @@ bool net_ivrs_parse(const uint8_t *table, uint32_t length, net_iommu_t *desc)
         return false;
     }
     uint32_t declared;
-    memcpy(&declared, table + 4, 4);
+    declared = read_le32(table + 4);
     if (declared != length || memcmp(table, "IVRS", 4) != 0) {
         return false;
     }
     for (uint32_t off = sizeof(ivrs_header_t); off <= length - 4;) {
         uint8_t type = table[off];
-        uint16_t sub_len = le16(table + off + 2);
+        uint16_t sub_len = read_le16(table + off + 2);
         if (sub_len < 4 || sub_len > length - off) {
             goto fail;
         }
@@ -202,7 +199,7 @@ bool net_ivrs_parse(const uint8_t *table, uint32_t length, net_iommu_t *desc)
                 goto fail;
             }
             uint64_t base;
-            memcpy(&base, table + off + 8, 8);
+            base = read_le64(table + off + 8);
             if (!add_iommu_unit(desc, base)) {
                 goto fail;
             }
@@ -238,8 +235,7 @@ static const uint8_t *acpi_checked_table(uint64_t physical, uint32_t *length)
     if (!hdr) {
         return NULL;
     }
-    uint32_t len;
-    memcpy(&len, hdr + 4, 4);
+    uint32_t len = read_le32(hdr + 4);
     if (len < ACPI_HEADER_SIZE || len > ACPI_MAX_TABLE_LEN) {
         return NULL;
     }
