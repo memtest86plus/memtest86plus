@@ -19,6 +19,8 @@ FILE_LICENCE ( GPL2_ONLY );
 #include <ipxe/netdevice.h>
 
 #include "tg3.h"
+#include "../../core.h"
+#include "../../time.h"
 
 #define TG3_DEF_RX_MODE		0
 #define TG3_DEF_TX_MODE		0
@@ -264,11 +266,15 @@ static int tg3_open(struct net_device *dev)
 	tpr->rx_std_iob_cnt = 0;
 
 	err = tg3_init_hw(tp, 1);
-	if (err != 0)
+	if (err != 0) {
 		DBGC(tp->dev, "tg3_init_hw failed: %s\n", strerror(err));
-	else
+	} else {
+		/* memtest86+ adaptation: poll-only post-reset lifecycle. */
+		tg3_disable_ints(tp);
+		tg3_flag_set(tp, INIT_COMPLETE);
 if ( netdev_rx_enabled(tp->dev) )
 		tg3_refill_prod_ring(tp);
+	}
 
 	return err;
 }
@@ -339,11 +345,12 @@ static int tg3_transmit(struct net_device *dev, struct io_buffer *iob)
 	tg3_set_txd(tp, entry, mapping, len, TXD_FLAG_END);
 
 	entry = NEXT_TX(entry);
-
-	/* Packets are ready, update Tx producer idx local and on card. */
-	tw32_tx_mbox(tp->prodmbox, entry);
-
 	tp->tx_prod = entry;
+
+	/* memtest86+ adaptation: make descriptor writes visible before the
+	 * producer mailbox update. */
+	net_dma_publish();
+	tw32_tx_mbox(tp->prodmbox, entry);
 
 	mb();
 
@@ -445,6 +452,8 @@ static void tg3_refill_prod_ring(struct tg3 *tp)
 
 	if ((u32)idx != tpr->rx_std_prod_idx) {
 		tpr->rx_std_prod_idx = idx;
+		/* memtest86+ adaptation: publish posted RX descriptors. */
+		net_dma_publish();
 		tw32_rx_mbox(TG3_RX_STD_PROD_IDX_REG, idx);
 	}
 }
@@ -521,8 +530,13 @@ static void tg3_poll(struct net_device *dev)
 	tp->hw_status->status &= ~SD_STATUS_UPDATED;
 
 	mb();
+	/* memtest86+ adaptation: acquire DMA-written status before polling. */
+	net_dma_acquire();
 
-	tg3_poll_link(tp);
+	if (net_expired(net_now(), tp->link_poll_deadline)) {
+		tg3_poll_link(tp);
+		tp->link_poll_deadline = net_deadline(net_now(), 1000);
+	}
 	tg3_tx_complete(dev);
 if ( netdev_rx_poll_due(tp->dev) ) {
 	tg3_rx_complete(dev);
@@ -754,6 +768,35 @@ out_nofree:
 	return ret;
 }
 
+/* memtest86+ adaptation: obtain PM/PCIe/PCI-X capability offsets from the
+ * bounded resources prepared by the networking core. */
+static bool tg3_set_capabilities(struct tg3 *tp, const net_interface_t *iface)
+{
+	unsigned int pcie = 0;
+	unsigned int pcix = 0;
+
+	if (!iface) {
+		return false;
+	}
+	for (unsigned i = 0; i < iface->resources.cap_count; i++) {
+		unsigned int kind = iface->resources.caps[i].kind;
+		unsigned int base = iface->resources.caps[i].base;
+		if (kind == 1) {
+			tp->pm_cap = base;
+		} else if (kind == PCI_CAP_ID_EXP) {
+			pcie = base;
+		} else if (kind == PCI_CAP_ID_PCIX) {
+			pcix = base;
+		}
+	}
+	if (pcie) {
+		tp->pcie_cap = pcie;
+	} else if (pcix) {
+		tp->pcix_cap = pcix;
+	}
+	return tp->pm_cap != 0;
+}
+
 static int tg3_init_one(struct pci_device *pdev)
 {	DBGP("%s\n", __func__);
 
@@ -828,6 +871,12 @@ static int tg3_init_one(struct pci_device *pdev)
 		goto err_out_disable_pdev;
 	}
 
+	if (!tg3_set_capabilities(tp, pdev->iface)) {
+		DBGC(&pdev->dev, "Missing PM capability\n");
+		err = -ENODEV;
+		goto err_out_iounmap;
+	}
+
 	err = tg3_get_invariants(tp);
 	if (err) {
 		DBGC(&pdev->dev, "Problem fetching invariants of chip, aborting\n");
@@ -871,14 +920,8 @@ static int tg3_init_one(struct pci_device *pdev)
 		goto err_out_iounmap;
 	}
 
-	/* Call tg3_setup_phy() to start autoneg process, which saves time
-	 * over starting autoneg in tg3_open();
-	 */
-	err = tg3_setup_phy(tp, 0);
-	if (err) {
-		DBGC(tp->dev, "tg3_setup_phy() call failed in %s\n", __func__);
-		goto err_out_iounmap;
-	}
+	/* memtest86+ adaptation: PHY setup is performed after the reset in
+	 * tg3_open(), matching the old polled driver sequence. */
 
 	return 0;
 

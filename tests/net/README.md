@@ -15,7 +15,8 @@ capability/BAR fixtures; memory-map/heap/DMA bounds; UC aliases and neighbouring
 RAM; parser limits; independent packet checksum fixtures; serial MTLOG bytes;
 queue overflow and locking; ownership, relocation, deadlines and stop failures;
 ANSI rendering and publication order. The re-imported Intel, IntelX and Realtek
-fixtures model register and ring behavior; Realtek checks
+fixtures model register and ring behavior; Intel also checks legacy and 82576
+advanced descriptors plus MDIC autonegotiation, while Realtek checks
 RTL8125/RTL8126/RTL8127 matching, BAR sizing, RTL8127 bring-up and diagnostics.
 The tg3, skge, sky2 and bnxt fixtures keep match, budget and failure-path
 coverage, and all four also check their driver diagnostic snapshots; Marvell

@@ -298,13 +298,73 @@ Hosted mocks and emulated output validate software paths; they cannot establish
 physical hardware coverage. A physical test report must
 identify PCI vendor/device ID, revision, adapter/board model, firmware boot
 mode and toolchain, and retain packet captures across relocation, link loss,
-master changes and reboot. QEMU covers Intel e1000/e1000e and Realtek
-rtl8139; RTL8125/RTL8126/RTL8127 support is build/hosted only. Preliminary physical
-coverage exists for sky2 on a Marvell 88E8055
+master changes and reboot. QEMU covers Intel e1000/e1000e/igb and Realtek
+rtl8139; RTL8125/RTL8126/RTL8127 support is build/hosted only. A full first pass
+completed with zero errors for RTL8168 (`10ec:8168` revision 06) in an
+ASUSTeK N53SV (Intel Core i7-2670QM, 16 GiB RAM) using build `fdfabd8`.
+A later full first pass on the same N53SV using a `d78d6fb`-based build with
+the RX descriptor validation fix also completed with zero errors
+(`ts=1448.7 ev=pass_end pass=0 errors=0 status=pass`).
+A simultaneous two-target run using build `f8dae8b` validated Intel
+82571EB/82571GB (`8086:105e` revision 06) and Broadcom BCM5719
+(`14e4:1657` revision 01) in an HP ProLiant DL560 Gen9 (Intel Xeon E5-4669 v4,
+262016 MiB RAM); both MTLOG streams matched for over six minutes. Build
+`e70fd35` later completed a full first pass with zero errors on the same
+DL560 Gen9 (`ts=1873.4 ev=pass_end pass=0 errors=0 status=pass`).
+A simultaneous two-target run using build `9f622f8` validated Realtek
+RTL8111-family RTL8168 (`10ec:8168` revision 02) at `02:00.0` and Broadcom
+BCM5722 (`14e4:165a` revision 00) at `03:00.0` in an ASUSTeK M4A78LT-M-LE
+(AMD Athlon II X4 640, 8126 MiB RAM). Pass 0 completed with zero errors, and
+both receivers printed matching content. The initial `ev=net` record reported
+`link=0` for the BCM5722; the link came up shortly afterwards.
+Build `96cb923` also ran an RTL8111F (`10ec:8168` revision 07, `02:00.0`) and
+BCM5722 (`14e4:165a` revision 00, `03:00.0`) simultaneously on the same
+M4A78LT-M-LE under BIOS boot. Tests 0-7 completed with zero errors and test 8
+reached 69% of pass 0 before the run was stopped; a complete pass remains
+pending. The BCM5722 linked at 4.1 s. Intentional cable pulls produced link
+down/up events on the RTL8111F at 288.4/303.0 s and 339.1/361.8 s, and on the
+BCM5722 at 390.1/412.8 s and 431.2/455.2 s; both links recovered and testing
+continued.
+A later simultaneous i350-T4 (`8086:1521` revision 01, `02:00.0`) and
+82574L (`8086:10d3` revision 00, `03:00.0`) run using build `e70fd35` on the
+same M4A78LT-M-LE completed a full first pass with zero errors
+(`ts=1070.6 ev=pass_end pass=0 errors=0 status=pass`) without the previous
+general-protection fault, validating the relocation-safe Intel descriptor
+dispatch.
+A build `dba8310` run on an ASUS KGPX-Q32-QDR-1U (four Opteron 6272 sockets,
+130988 MiB RAM) with firmware IOMMU enabled parsed IVRS and brought up the
+Intel 82580 (`8086:150e` revision 01, `02:00.0`) interface with `link=1`;
+a full pass remains pending.
+A simultaneous SysKonnect SK-9521 (`1148:4320` revision 18, `03:06.0`) and
+DGE-528T (`1186:4300` revision 10, `03:07.0`) run using build `e70fd35` on the
+same M4A78LT-M-LE completed a full first pass with zero errors
+(`ts=1070.4 ev=pass_end pass=0 errors=0 status=pass`), validating skge and
+Realtek together. A simultaneous Netgear GA311 rev A1 (RTL8169S,
+`10ec:8169` revision 10, `03:07.0`) and DGE-530T (88E8001, `1186:4b01`
+revision 11, `03:06.0`) run using build `e70fd35` on the same board also
+completed a full first pass with zero errors
+(`ts=1071.1 ev=pass_end pass=0 errors=0 status=pass`). A simultaneous generic
+RTL8139D (`10ec:8139` revision 10, `03:06.0`) and NW-100 (RTL8169SC,
+`10ec:8169` revision 10, `03:07.0`) run using build `e70fd35` on the same
+board also completed a full first pass with zero errors
+(`ts=1070.1 ev=pass_end pass=0 errors=0 status=pass`). A simultaneous i350-T4
+(`8086:1521` revision 01, `02:00.0`) and BCM5751 (`14e4:1677` revision 21,
+`03:00.0`) run using build `e70fd35` on the same board completed a full first
+pass with zero errors (`ts=1071.3 ev=pass_end pass=0 errors=0 status=pass`);
+the BCM5751 initially reported `link=0` and linked shortly afterwards.
+A single-target run using build `d3b1f0c` validated Intel 82579LM
+(`8086:1502` revision 04) in an HP 1588h (Intel Core i5-2400, 3984 MiB RAM);
+the first pass completed with zero errors
+(`ts=499.1 ev=pass_end pass=0 errors=0 status=pass`).
+Preliminary physical coverage also exists for a Broadcom BCM5764M
+(`14e4:1684` revision 10) in an HP 0B4Ch: interface selection and MTLOG
+startup were verified; a full pass remains pending.
+Preliminary physical coverage exists for sky2 on a Marvell 88E8055
 (`11ab:4363` revision 13) in a Samsung R510/P510: link detection, interface
 selection and MTLOG startup were verified. The first run exposed startup queue
 loss caused by ARP retries before link-up; link-aware ARP and timestamped loss
-reporting are now implemented. A fresh run from the folded build, including a
-start with the cable disconnected, remains pending. tg3, skge, IntelX, bnxt and
-Marvell have build and hosted coverage only; there is no QEMU model for
-AQtion.
+reporting are now implemented. A control run at `fdfabd8` remained operational
+for over one minute. A later cable-disconnected start lost two records as
+expected and reported a timestamped `net_loss`; a full pass remains pending.
+tg3, IntelX, bnxt and Marvell have build and hosted coverage only; there
+is no QEMU model for AQtion.

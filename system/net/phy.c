@@ -17,6 +17,12 @@
 #define NET_MII_ADVERTISE_10_100       0x01e0
 #define NET_MII_BMCR_RESTART_AN_100    0x1200
 
+/* The RTL816x PHYAR register requires a 20us delay after a read or write
+ * completes and before the next command is issued.  Without it the PHYAR
+ * engine can deadlock and never complete the following transaction.
+ */
+#define NET_PHYAR_EXIT_DELAY_US 20
+
 static bool net_phyar_wait(net_interface_t *n, bool expect_set, uint32_t *value)
 {
     for (unsigned i = 0; i < NET_PHYAR_POLLS; i++) {
@@ -25,10 +31,13 @@ static bool net_phyar_wait(net_interface_t *n, bool expect_set, uint32_t *value)
             if (value) {
                 *value = data;
             }
+            usleep(NET_PHYAR_EXIT_DELAY_US);
             return true;
         }
         usleep(1);
     }
+    /* The engine may complete just after the timeout, so keep the same gap. */
+    usleep(NET_PHYAR_EXIT_DELAY_US);
     return false;
 }
 

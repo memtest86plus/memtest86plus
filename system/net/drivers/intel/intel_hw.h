@@ -123,6 +123,19 @@ struct intel_descriptor {
 /** Offset of MAC address within EEPROM */
 #define INTEL_EEPROM_MAC 0x00
 
+/** MDI Control Register */
+#define INTEL_MDIC 0x00020UL
+#define INTEL_MDIC_REG(x)	( (x) << 16 )	/**< PHY register address */
+#define INTEL_MDIC_PHY(x)	( (x) << 21 )	/**< PHY address */
+#define INTEL_MDIC_OP_WRITE	0x04000000UL	/**< Write operation */
+#define INTEL_MDIC_READY	0x10000000UL	/**< Operation complete */
+
+/** MII Basic Mode Control Register */
+#define INTEL_MII_BMCR 0
+#define INTEL_MII_BMCR_FD		0x0100	/**< Full duplex */
+#define INTEL_MII_BMCR_ANRESTART	0x0200	/**< Restart autonegotiation */
+#define INTEL_MII_BMCR_AUTOEN		0x1000	/**< Enable autonegotiation */
+
 /** Interrupt Cause Read Register */
 #define INTEL_ICR 0x000c0UL
 #define INTEL_IRQ_TXDW		0x00000001UL	/**< Transmit descriptor done */
@@ -357,6 +370,8 @@ enum intel_flags {
 	INTEL_RST_HANG = 0x0010,
 	/** PBSIZE registers must be explicitly reset */
 	INTEL_PBSIZE_RST = 0x0020,
+	/** Advanced descriptors and PHY autonegotiation required */
+	INTEL_IGB = 0x0080,
 };
 
 /** The i219 has a seriously broken reset mechanism */

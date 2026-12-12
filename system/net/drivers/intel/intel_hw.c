@@ -409,6 +409,25 @@ static void intel_describe_tx ( struct intel_descriptor *tx, physaddr_t addr,
 }
 
 /**
+ * Populate advanced transmit descriptor
+ *
+ * @v tx		Transmit descriptor
+ * @v addr		Data buffer address
+ * @v len		Length of data
+ */
+static void intel_describe_tx_adv ( struct intel_descriptor *tx,
+				    physaddr_t addr, size_t len ) {
+
+	/* Populate advanced transmit descriptor */
+	tx->address = cpu_to_le64 ( addr );
+	tx->std.length = cpu_to_le16 ( len );
+	tx->std.flags = INTEL_DESC_FL_DTYP_DATA;
+	tx->std.command = ( INTEL_DESC_CMD_DEXT | INTEL_DESC_CMD_RS |
+			    INTEL_DESC_CMD_IFCS | INTEL_DESC_CMD_EOP );
+	tx->std.status = cpu_to_le32 ( INTEL_DESC_STATUS_PAYLEN ( len ) );
+}
+
+/**
  * Populate receive descriptor
  *
  * @v rx		Receive descriptor
@@ -465,6 +484,24 @@ static uint32_t intel_status_rx ( struct intel_descriptor *rx, size_t *len ) {
 static bool intel_rx_length_ok ( struct io_buffer *iob, size_t len ) {
 	return ( iob && ( len <= INTEL_RX_MAX_LEN ) &&
 		 ( len <= iob_tailroom ( iob ) ) );
+}
+
+/**
+ * Get advanced receive descriptor status
+ *
+ * @v rx		Receive descriptor
+ * @v len		Completed length to fill in
+ * @ret status		Descriptor status
+ */
+static uint32_t intel_status_rx_adv ( struct intel_descriptor *rx, size_t *len ) {
+	uint32_t status;
+
+	/* Get advanced receive descriptor status */
+	*len = le16_to_cpu ( rx->rx_adv.length );
+	status = ( le32_to_cpu ( rx->rx_adv.status ) &
+		   ( INTEL_DESC_STATUS_DD | INTEL_DESC_STATUS_EOP |
+		     INTEL_DESC_STATUS_ADV_RXE ) );
+	return status;
 }
 
 /******************************************************************************
@@ -688,6 +725,22 @@ static __unused int intel_hw_open ( struct net_device *netdev ) {
 		writel ( fextnvm11, intel->regs + INTEL_FEXTNVM11 );
 	}
 
+	/* Restart PHY autonegotiation on igb devices */
+	if ( intel->flags & INTEL_IGB ) {
+		uint32_t mdic = INTEL_MDIC_PHY ( 1 ) |
+			INTEL_MDIC_REG ( INTEL_MII_BMCR ) |
+			INTEL_MDIC_OP_WRITE | INTEL_MII_BMCR_FD |
+			INTEL_MII_BMCR_AUTOEN | INTEL_MII_BMCR_ANRESTART;
+		unsigned int i;
+
+		writel ( mdic, intel->regs + INTEL_MDIC );
+		for ( i = 0 ; i < INTEL_EEPROM_MAX_WAIT_MS ; i++ ) {
+			if ( readl ( intel->regs + INTEL_MDIC ) & INTEL_MDIC_READY )
+				break;
+			mdelay ( 1 );
+		}
+	}
+
 	/* Create transmit descriptor ring */
 	if ( ( rc = intel_create_ring ( intel, &intel->tx ) ) != 0 )
 		goto err_create_tx;
@@ -796,7 +849,10 @@ static int intel_hw_transmit ( struct net_device *netdev, struct io_buffer *iobu
 
 	/* Populate transmit descriptor */
 	len = iob_len ( iobuf );
-	intel_describe_tx ( tx, iob_dma ( iobuf ), len );
+	if ( intel->tx.advanced )
+		intel_describe_tx_adv ( tx, iob_dma ( iobuf ), len );
+	else
+		intel_describe_tx ( tx, iob_dma ( iobuf ), len );
 	wmb();
 
 	/* Notify card that there are packets ready to transmit */
@@ -864,7 +920,7 @@ static void intel_poll_rx ( struct net_device *netdev ) {
 		rx = &intel->rx.desc[rx_idx];
 
 		/* Stop if descriptor is still in use */
-		status = intel_status_rx ( rx, &len );
+		status = intel->rx.advanced ? intel_status_rx_adv ( rx, &len ) : intel_status_rx ( rx, &len );
 		if ( ! ( status & INTEL_DESC_STATUS_DD ) )
 			return;
 		status &= ~INTEL_DESC_STATUS_DD;
@@ -999,6 +1055,7 @@ static int intel_probe ( struct pci_device *pci ) {
 	intel->flags = pci->driver_data;
 	intel_init_ring ( &intel->tx, INTEL_NUM_TX_DESC, INTEL_TD );
 	intel_init_ring ( &intel->rx, INTEL_NUM_RX_DESC, INTEL_RD );
+	intel->tx.advanced = intel->rx.advanced = ( ( intel->flags & INTEL_IGB ) != 0 );
 
 	/* Fix up PCI device */
 	adjust_pci_device ( pci );
@@ -1148,7 +1205,7 @@ static struct pci_device_id intel_nics[] = {
 	PCI_ROM ( 0x8086, 0x10c3, "82562gt-2", "82562GT-2", 0 ),
 	PCI_ROM ( 0x8086, 0x10c4, "82562gt", "82562GT", INTEL_PBS_ERRATA ),
 	PCI_ROM ( 0x8086, 0x10c5, "82562g", "82562G", INTEL_PBS_ERRATA ),
-	PCI_ROM ( 0x8086, 0x10c9, "82576", "82576", 0 ),
+	PCI_ROM ( 0x8086, 0x10c9, "82576", "82576", INTEL_IGB ),
 	PCI_ROM ( 0x8086, 0x10cb, "82567v", "82567V", 0 ),
 	PCI_ROM ( 0x8086, 0x10cc, "82567lm-2", "82567LM-2", 0 ),
 	PCI_ROM ( 0x8086, 0x10cd, "82567lf-2", "82567LF-2", 0 ),

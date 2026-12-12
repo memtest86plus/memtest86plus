@@ -35,6 +35,7 @@ FILE_LICENCE ( GPL2_ONLY );
 #include <ipxe/netdevice.h>
 
 #include "tg3.h"
+#include "../../core.h"
 
 #define RESET_KIND_SHUTDOWN	0
 #define RESET_KIND_INIT		1
@@ -2710,6 +2711,8 @@ int tg3_do_test_dma(struct tg3 *tp, u32 __unused *buf, physaddr_t buf_dma, int s
 	}
 	pci_write_config_dword(tp->pdev, TG3PCI_MEM_WIN_BASE_ADDR, 0);
 
+	/* memtest86+ adaptation: publish the descriptor before DMA starts. */
+	net_dma_publish();
 	if (to_device)
 		tw32(FTQ_DMA_HIGH_READ_FIFO_ENQDEQ, sram_dma_descs);
 	else
@@ -2724,6 +2727,8 @@ int tg3_do_test_dma(struct tg3 *tp, u32 __unused *buf, physaddr_t buf_dma, int s
 		else
 			val = tr32(FTQ_RCVDATA_COMP_FIFO_ENQDEQ);
 		if ((val & 0xffff) == sram_dma_descs) {
+			/* memtest86+ adaptation: acquire completed DMA data. */
+			net_dma_acquire();
 			ret = 0;
 			break;
 		}

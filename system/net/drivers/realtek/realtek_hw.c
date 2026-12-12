@@ -1532,6 +1532,11 @@ if ( netdev_rx_enabled(netdev) ) {
 		rcr |= ( RTL_RCR_FETCH_8125 | RTL_RCR_PAUSE_SLOT_8125 );
 	writel ( rcr, rtl->regs + RTL_RCR );
 
+	/* memtest86+ adaptation: RTL8169SB needs TE/RE reasserted after
+	 * the final configuration writes. */
+	if ( ! rtl->legacy && ! rtl->have_ocp )
+		writeb ( ( RTL_CR_TE | RTL_CR_RE ), rtl->regs + RTL_CR );
+
 	/* Fill receive ring */
 	realtek_refill_rx ( rtl );
 }
@@ -1619,6 +1624,7 @@ static int realtek_transmit ( struct net_device *netdev,
 
 		/* Add to transmit ring */
 		writel ( iob_dma ( iobuf ), rtl->regs + RTL_TSAD ( tx_idx ) );
+		wmb();
 		writel ( ( RTL_TSD_ERTXTH_DEFAULT | iob_len ( iobuf ) ),
 			 rtl->regs + RTL_TSD ( tx_idx ) );
 
@@ -1669,9 +1675,10 @@ static void realtek_poll_tx ( struct net_device *netdev ) {
 		/* Stop if descriptor is still in use */
 		if ( rtl->legacy ) {
 
-			/* Check ownership bit in transmit status register */
+			/* Check completion status in transmit status register */
 			if ( ! ( readl ( rtl->regs + RTL_TSD ( tx_idx ) ) &
-				 RTL_TSD_OWN ) )
+				 ( RTL_TSD_TOK | RTL_TSD_TUN |
+				   RTL_TSD_TABT ) ) )
 				return;
 
 		} else {
@@ -1758,6 +1765,7 @@ static void realtek_poll_rx ( struct net_device *netdev ) {
 	struct realtek_descriptor *rx;
 	struct io_buffer *iobuf;
 	unsigned int rx_idx;
+	uint16_t flags;
 	size_t len;
 
 	/* Poll receive buffer if in legacy mode */
@@ -1774,22 +1782,40 @@ static void realtek_poll_rx ( struct net_device *netdev ) {
 		rx = &rtl->rx.desc[rx_idx];
 
 		/* Stop if descriptor is still in use */
-		if ( rx->flags & cpu_to_le16 ( RTL_DESC_OWN ) )
+		flags = le16_to_cpu ( rx->flags );
+		if ( flags & RTL_DESC_OWN )
+			return;
+		rmb();
+
+		len = ( le16_to_cpu ( rx->length ) & RTL_DESC_SIZE_MASK );
+
+		/* Some 8169 variants clear OWN before completing the
+		 * descriptor.  Wait for the length and frame flags to be
+		 * written rather than consuming an incomplete packet.
+		 */
+		if ( ( len == 0 ) ||
+		     ( ( flags & ( RTL_DESC_FS | RTL_DESC_LS ) ) !=
+		       ( RTL_DESC_FS | RTL_DESC_LS ) ) )
 			return;
 
 		/* Populate I/O buffer */
 		iobuf = rtl->rx_iobuf[rx_idx];
+		if ( ! iobuf ) {
+			DBGC ( rtl, "REALTEK %p RX %d has no I/O buffer\n",
+			       rtl, rx_idx );
+			rtl->rx.cons++;
+			continue;
+		}
 		rtl->rx_iobuf[rx_idx] = NULL;
-		len = ( le16_to_cpu ( rx->length ) & RTL_DESC_SIZE_MASK );
-		iob_put ( iobuf, ( len - 4 /* strip CRC */ ) );
 
-		/* Hand off to network stack */
-		if ( rx->flags & cpu_to_le16 ( RTL_DESC_RES ) ) {
+		/* Discard malformed packets */
+		if ( ( len < 4 ) || ( len > RTL_RX_MAX_LEN ) ||
+		     ( flags & RTL_DESC_RES ) ) {
 			DBGC ( rtl, "REALTEK %p RX %d error (length %zd, "
-			       "flags %04x)\n", rtl, rx_idx, len,
-			       le16_to_cpu ( rx->flags ) );
+			       "flags %04x)\n", rtl, rx_idx, len, flags );
 			netdev_rx_err ( netdev, iobuf, -EIO );
 		} else {
+			iob_put ( iobuf, ( len - 4 /* strip CRC */ ) );
 			DBGC2 ( rtl, "REALTEK %p RX %d complete (length "
 				"%zd)\n", rtl, rx_idx, len );
 			netdev_rx ( netdev, iobuf );
@@ -1807,37 +1833,32 @@ static void realtek_poll ( struct net_device *netdev ) {
 	struct realtek_nic *rtl = netdev->priv;
 	uint32_t isr;
 
+	/* memtest86+ adaptation: refresh link state even when no interrupt
+	 * is pending; some 8169 variants do not signal initial link-up. */
+	realtek_check_link ( netdev );
+
 	/* Check for and acknowledge interrupts */
 	if ( rtl->have_ocp ) {
 		isr = readl ( rtl->regs + RTL_ISR_8125 );
-		if ( ! isr )
-			return;
-		writel ( isr, rtl->regs + RTL_ISR_8125 );
+		if ( isr )
+			writel ( isr, rtl->regs + RTL_ISR_8125 );
 	} else {
 		isr = readw ( rtl->regs + RTL_ISR );
-		if ( ! isr )
-			return;
-		writew ( isr, rtl->regs + RTL_ISR );
+		if ( isr )
+			writew ( isr, rtl->regs + RTL_ISR );
 	}
 
 	bool rx_poll = netdev_rx_poll_due ( netdev );
 
-	/* Poll for TX completions, if applicable */
-	if ( isr & ( RTL_IRQ_TER | RTL_IRQ_TOK ) )
-		realtek_poll_tx ( netdev );
-
+	/* Poll TX and RX descriptors even when the interrupt status is
+	 * clear; some 8169 variants do not report initial ring activity. */
+	realtek_poll_tx ( netdev );
 if ( rx_poll ) {
-	/* Poll for RX completions, if applicable */
-	if ( isr & ( RTL_IRQ_RER | RTL_IRQ_ROK ) )
-		realtek_poll_rx ( netdev );
+	realtek_poll_rx ( netdev );
 
 	/* Refill RX ring */
 	realtek_refill_rx ( rtl );
 }
-
-	/* Check link state, if applicable */
-	if ( isr & RTL_IRQ_PUN_LINKCHG )
-		realtek_check_link ( netdev );
 }
 
 /* memtest86+ adaptation: no movable code pointers in permanent netdev state. */
@@ -1878,6 +1899,42 @@ static struct net_device_operations realtek_operations = {
  ******************************************************************************
  */
 
+/* memtest86+ adaptation: identify 8169 variants from TxConfig. */
+static bool realtek_xid_8169s ( uint32_t xid ) {
+	uint32_t type = ( xid & 0xfc8 );
+	return ( type == 0x008 || type == 0x040 );
+}
+
+static bool realtek_xid_8169sb ( uint32_t xid ) {
+	return ( ( xid & 0xfc8 ) == 0x100 );
+}
+
+static bool realtek_xid_8169sc ( uint32_t xid ) {
+	uint32_t type = ( xid & 0xfc8 );
+	return ( type == 0x180 || type == 0x980 );
+}
+
+/* memtest86+ adaptation: Linux-compatible 8169 config registers. */
+static void realtek_init_8169 ( struct realtek_nic *rtl, uint32_t xid,
+				bool early, bool sc, bool is_8169 ) {
+	if ( ! is_8169 )
+		return;
+	writeb ( RTL_9346CR_UNLOCK, rtl->regs + RTL_9346CR );
+	if ( early ) {
+		writew ( ( readw ( rtl->regs + RTL_CPCR ) | RTL_CPCR_ENAPLL ),
+			 rtl->regs + RTL_CPCR );
+	}
+	writeb ( RTL_EARLYTXTHRES_NO_EARLY, rtl->regs + RTL_EARLYTXTHRES );
+	if ( sc ) {
+		uint32_t magic = ( ( xid & 0xfc8 ) == 0x980 ) ?
+				 0x00ffff00UL : 0x000fff00UL;
+		if ( readb ( rtl->regs + RTL_CONFIG2 ) & RTL_CONFIG2_66MHZ )
+			magic |= 0xff;
+		writel ( magic, rtl->regs + RTL_MAGIC );
+	}
+	writeb ( RTL_9346CR_LOCK, rtl->regs + RTL_9346CR );
+}
+
 /**
  * Detect device type
  *
@@ -1888,6 +1945,12 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 	uint16_t check_rms;
 	uint16_t cpcr;
 	uint16_t check_cpcr;
+	uint32_t tcr;
+	uint32_t xid;
+	bool early;
+	bool sb;
+	bool sc;
+	bool is_8169;
 
 	/* Detect RTL8125/RTL8126/RTL8127 */
 	if ( ( realtek_detect_8127 ( rtl ) == 0 ) ||
@@ -1901,6 +1964,14 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 		return;
 	}
 
+	/* Identify 8169 variants from TxConfig */
+	tcr = readl ( rtl->regs + RTL_TCR );
+	xid = ( ( tcr >> 20 ) & 0xfcf );
+	early = realtek_xid_8169s ( xid );
+	sb = realtek_xid_8169sb ( xid );
+	sc = realtek_xid_8169sc ( xid );
+	is_8169 = ( early || sb || sc );
+
 	/* The RX Packet Maximum Size register is present only on
 	 * 8169.  Try to set to our intended MTU.  The RMS filter drops
 	 * frames above RTL_RX_MAX_LEN; realtek_poll_rx() validates lengths too.
@@ -1909,31 +1980,28 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 	writew ( rms, rtl->regs + RTL_RMS );
 	check_rms = readw ( rtl->regs + RTL_RMS );
 
-	/* The C+ Command register is present only on 8169 and 8139C+.
-	 * Try to enable C+ mode and PCI Dual Address Cycle (for
-	 * 64-bit systems), if supported.
-	 *
-	 * Note that enabling DAC seems to cause bizarre behaviour
-	 * (lockups, garbage data on the wire) on some systems, even
-	 * if only 32-bit addresses are used.
-	 *
-	 * Disable VLAN offload, since some cards seem to have it
-	 * enabled by default.
+	if ( is_8169 )
+		writeb ( RTL_9346CR_UNLOCK, rtl->regs + RTL_9346CR );
+
+	/* Keep DAC/VLAN offloads disabled, but preserve board-specific
+	 * CPCR bits.  DAC can cause lockups even when only 32-bit
+	 * addresses are used.
 	 */
 	cpcr = readw ( rtl->regs + RTL_CPCR );
+	cpcr &= ~( RTL_CPCR_DAC | RTL_CPCR_VLAN );
 	cpcr |= ( RTL_CPCR_MULRW | RTL_CPCR_CPRX | RTL_CPCR_CPTX );
-	if ( sizeof ( physaddr_t ) > sizeof ( uint32_t ) )
-		cpcr |= RTL_CPCR_DAC;
-	cpcr &= ~RTL_CPCR_VLAN;
+	if ( early )
+		cpcr |= RTL_CPCR_ENAPLL;
 	writew ( cpcr, rtl->regs + RTL_CPCR );
 	check_cpcr = readw ( rtl->regs + RTL_CPCR );
 
 	/* Detect device type */
-	if ( check_rms == rms ) {
+	if ( ( check_rms == rms ) || is_8169 ) {
 		DBGC ( rtl, "REALTEK %p appears to be an RTL8169\n", rtl );
 		rtl->have_phy_regs = 1;
 		rtl->tppoll = RTL_TPPOLL_8169;
 		dma_set_mask_64bit ( rtl->dma );
+		realtek_init_8169 ( rtl, xid, early, sc, is_8169 );
 	} else {
 		if ( ( check_cpcr == cpcr ) && ( cpcr != 0xffff ) ) {
 			DBGC ( rtl, "REALTEK %p appears to be an RTL8139C+\n",

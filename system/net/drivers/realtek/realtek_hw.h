@@ -84,7 +84,9 @@ enum realtek_legacy_status {
 #define RTL_TSD(n) ( 0x10 + 4 * (n) )
 #define RTL_TSD_ERTXTH(x)	( (x) << 16 ) /**< Early TX threshold */
 #define RTL_TSD_ERTXTH_DEFAULT RTL_TSD_ERTXTH ( 256 / 32 )
-#define RTL_TSD_OWN		0x00002000UL /**< Ownership */
+#define RTL_TSD_TOK		0x00008000UL /**< Transmit OK */
+#define RTL_TSD_TUN		0x00004000UL /**< Transmit underrun */
+#define RTL_TSD_TABT		0x40000000UL /**< Transmit aborted */
 
 /** Transmit Start Address of Descriptor N (dword, 8139 only) */
 #define RTL_TSAD(n) ( 0x20 + 4 * (n) )
@@ -178,6 +180,13 @@ enum realtek_legacy_status {
 #define RTL_9346CR_EESK		0x04	/**< Clock */
 #define RTL_9346CR_EEDI		0x02	/**< Data in */
 #define RTL_9346CR_EEDO		0x01	/**< Data out */
+#define RTL_9346CR_UNLOCK 0xc0
+#define RTL_9346CR_LOCK 0x00
+#define RTL_CONFIG2 0x53
+#define RTL_CONFIG2_66MHZ 0x01
+#define RTL_MAGIC 0x7c
+#define RTL_EARLYTXTHRES 0xec
+#define RTL_EARLYTXTHRES_NO_EARLY 0x3f
 #define RTL_CONFIG3 0x54
 #define RTL_CONFIG3_RDY_TO_L23	0x02
 
@@ -280,6 +289,7 @@ enum realtek_legacy_status {
 
 /** C+ Command Register (word) */
 #define RTL_CPCR 0xe0
+#define RTL_CPCR_ENAPLL	0x4000
 #define RTL_CPCR_VLAN		0x0040	/**< VLAN tag stripping enable */
 #define RTL_CPCR_DAC		0x0010	/**< PCI Dual Address Cycle enable */
 #define RTL_CPCR_MULRW		0x0008	/**< PCI Multiple Read/Write enable */

@@ -18,12 +18,6 @@ static uint32_t regs[0x9000 / 4];
 static uint8_t storage[192 * 1024] __attribute__((aligned(4096)));
 static uint16_t pci_command;
 
-uint64_t net_now(void)
-{
-    static uint64_t now;
-    return now++;
-}
-
 uint32_t net_read32(uintptr_t a)
 {
     unsigned reg = (a - 0x10000) / 4;
@@ -34,6 +28,11 @@ uint32_t net_read32(uintptr_t a)
 void net_write32(uintptr_t a, uint32_t value)
 {
     regs[(a - 0x10000) / 4] = value;
+}
+
+uint64_t net_now(void)
+{
+    return 0;
 }
 
 void usleep(unsigned usec)
@@ -114,6 +113,20 @@ int main(void)
     assert(tg3_memtest_match(0x8086, 0x1657) == NULL);
 
     net_interface_t n = init();
+    n.resources.cap_count = 3;
+    n.resources.caps[0] = (typeof(n.resources.caps[0])){.kind = 1, .base = 0x40};
+    n.resources.caps[1] = (typeof(n.resources.caps[1])){.kind = PCI_CAP_ID_EXP, .base = 0x50};
+    n.resources.caps[2] = (typeof(n.resources.caps[2])){.kind = PCI_CAP_ID_PCIX, .base = 0x60};
+    struct tg3 caps = {0};
+    assert(tg3_set_capabilities(&caps, &n));
+    assert(caps.pm_cap == 0x40 && caps.pcie_cap == 0x50);
+    memset(&caps, 0, sizeof caps);
+    n.resources.caps[0].kind = PCI_CAP_ID_EXP;
+    n.resources.caps[1].kind = PCI_CAP_ID_PCIX;
+    n.resources.cap_count = 2;
+    assert(!tg3_set_capabilities(&caps, &n));
+
+    n.resources.cap_count = 0;
     n.arena.size = 0;
     assert(!tg3_memtest_start(&n));
     assert(tg3_memtest_stop(netdrv_memtest_state(&n)));

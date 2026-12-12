@@ -237,6 +237,33 @@ int main(void)
     assert(received == 0);
     assert(intel_memtest_stop(netdrv_memtest_state(&n)));
 
+    n = init(0x10c9);
+    assert(intel_memtest_start(&n));
+    assert(regs[INTEL_MDIC / 4] & INTEL_MDIC_OP_WRITE);
+    assert((regs[INTEL_MDIC / 4] & INTEL_MDIC_PHY(0x1f)) == INTEL_MDIC_PHY(1));
+    s = netdrv_memtest_state(&n);
+    nic = s->netdev->priv;
+    assert(nic->tx.advanced && nic->rx.advanced);
+    assert(intel_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
+    assert(nic->tx.desc[0].std.length == sizeof frame);
+    assert(nic->tx.desc[0].std.flags == INTEL_DESC_FL_DTYP_DATA);
+    assert((nic->tx.desc[0].std.command & (INTEL_DESC_CMD_DEXT | INTEL_DESC_CMD_EOP)) ==
+           (INTEL_DESC_CMD_DEXT | INTEL_DESC_CMD_EOP));
+    assert(nic->tx.desc[0].std.status == INTEL_DESC_STATUS_PAYLEN(sizeof frame));
+    nic->tx.desc[0].std.status = INTEL_DESC_STATUS_DD;
+    intel_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->tx.cons == 1);
+
+#if CONFIG_NET_RX
+    rx_data = nic->rx_iobuf[0]->data;
+    rx_data[0] = 42;
+    nic->rx.desc[0].rx_adv.length = 60;
+    nic->rx.desc[0].rx_adv.status = INTEL_DESC_STATUS_DD | INTEL_DESC_STATUS_EOP;
+    intel_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 1 && nic->rx.cons == 1);
+#endif
+    assert(intel_memtest_stop(netdrv_memtest_state(&n)));
+
     n = init(0x10d3);
     n.arena.size = 0;
     assert(!intel_memtest_start(&n));

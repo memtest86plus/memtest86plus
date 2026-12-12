@@ -3326,6 +3326,7 @@ struct tg3 {
 	u16				subsystem_vendor;
 	u16				subsystem_device;
 	int				link_up;
+	uint64_t			link_poll_deadline;
 };
 
 #define TG3_TX_RING_SIZE		512

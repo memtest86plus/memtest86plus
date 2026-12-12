@@ -246,6 +246,20 @@ int main(void)
     net_write32(0x10000 + RTL_TCR, 0x64800000);
     assert(realtek_detect_8127(&rtl_8127) != 0);
 
+    assert(realtek_xid_8169s(0x008) && realtek_xid_8169s(0x040));
+    assert(realtek_xid_8169sb(0x100));
+    assert(realtek_xid_8169sc(0x180) && realtek_xid_8169sc(0x980));
+    assert(!realtek_xid_8169s(0x100) && !realtek_xid_8169sc(0x100));
+
+    memset(regs, 0, sizeof regs);
+    struct realtek_nic rtl = {.regs = (void *)0x10000};
+    realtek_init_8169(&rtl, 0x980, false, true, true);
+    assert(regs[RTL_EARLYTXTHRES] == RTL_EARLYTXTHRES_NO_EARLY);
+    assert(net_read32(0x10000 + RTL_MAGIC) == 0x00ffff00u);
+    assert(regs[RTL_9346CR] == RTL_9346CR_LOCK);
+    realtek_init_8169(&rtl, 0x008, true, false, true);
+    assert(net_read16(0x10000 + RTL_CPCR) & RTL_CPCR_ENAPLL);
+
     net_interface_t n = init(false);
     uint32_t base = n.arena.used;
     net_write32(0x10000 + RTL_MISC, RTL_MISC_RXDV_DIS | 0x12340000u);
@@ -285,11 +299,16 @@ int main(void)
     assert(!realtek_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
 
     nic->tx.desc[0].flags = 0;
-    net_write16(0x10000 + RTL_ISR, RTL_IRQ_TOK);
     realtek_memtest_poll(netdrv_memtest_state(&n));
     assert(nic->tx.cons == 1);
 
 #if CONFIG_NET_RX
+    /* An incomplete descriptor must remain owned by the next poll. */
+    nic->rx.desc[0].length = 0;
+    nic->rx.desc[0].flags = 0;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 0 && nic->rx.cons == 0 && nic->rx_iobuf[0]);
+
     uint8_t *rx_data = nic->rx_iobuf[0]->data;
     rx_data[0] = 42;
     nic->rx.desc[0].length = 64;
@@ -298,7 +317,43 @@ int main(void)
     now += NET_RX_POLL_MS;
     net_interface_t relocated = n;
     realtek_memtest_poll(netdrv_memtest_state(&relocated));
-    assert(received == 1 && (nic->rx.desc[0].flags & RTL_DESC_OWN));
+    assert(received == 1 && nic->rx.cons == 1 && (nic->rx.desc[0].flags & RTL_DESC_OWN));
+
+    /* Missing frame flags are also incomplete, not a malformed packet. */
+    nic->rx.desc[1].length = 64;
+    nic->rx.desc[1].flags = 0;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 1 && nic->rx.cons == 1 && nic->rx_iobuf[1]);
+
+    rx_data = nic->rx_iobuf[1]->data;
+    rx_data[0] = 42;
+    nic->rx.desc[1].flags = RTL_DESC_FS | RTL_DESC_LS;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 2 && nic->rx.cons == 2 && (nic->rx.desc[1].flags & RTL_DESC_OWN));
+
+    /* Too-short, oversized and error descriptors are discarded. */
+    nic->rx.desc[2].length = 3;
+    nic->rx.desc[2].flags = RTL_DESC_FS | RTL_DESC_LS;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 2 && nic->rx.cons == 3 && (nic->rx.desc[2].flags & RTL_DESC_OWN));
+
+    nic->rx.desc[3].length = RTL_RX_MAX_LEN + 1;
+    nic->rx.desc[3].flags = RTL_DESC_FS | RTL_DESC_LS;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 2 && nic->rx.cons == 4 && (nic->rx.desc[3].flags & RTL_DESC_OWN));
+
+    nic->rx.desc[0].length = 64;
+    nic->rx.desc[0].flags = RTL_DESC_FS | RTL_DESC_LS | RTL_DESC_RES;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 2 && nic->rx.cons == 5 && (nic->rx.desc[0].flags & RTL_DESC_OWN));
+
+    /* The ring remains usable after malformed descriptors. */
+    rx_data = nic->rx_iobuf[1]->data;
+    rx_data[0] = 42;
+    nic->rx.desc[1].length = 64;
+    nic->rx.desc[1].flags = RTL_DESC_FS | RTL_DESC_LS;
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(received == 3 && nic->rx.cons == 6 && (nic->rx.desc[1].flags & RTL_DESC_OWN));
 #endif
 
     assert(realtek_memtest_stop(netdrv_memtest_state(&n)));
@@ -371,6 +426,28 @@ int main(void)
     s = netdrv_memtest_state(&n);
     nic = s->netdev->priv;
     assert(nic->legacy);
+
+    assert(realtek_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
+    assert(nic->tx.prod == 1 && nic->tx.cons == 0);
+
+    /* Hardware ownership alone is not transmit completion. */
+    uint32_t tsd = net_read32(0x10000 + RTL_TSD(0));
+    net_write32(0x10000 + RTL_TSD(0), tsd | 0x2000);
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->tx.cons == 0);
+
+    tsd = net_read32(0x10000 + RTL_TSD(0));
+    net_write32(0x10000 + RTL_TSD(0), tsd | RTL_TSD_TOK);
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->tx.cons == 1);
+
+    /* Transmit errors also complete the descriptor. */
+    assert(realtek_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
+    tsd = net_read32(0x10000 + RTL_TSD(1));
+    net_write32(0x10000 + RTL_TSD(1), tsd | RTL_TSD_TUN);
+    realtek_memtest_poll(netdrv_memtest_state(&n));
+    assert(nic->tx.cons == 2);
+
     assert(realtek_memtest_stop(netdrv_memtest_state(&n)));
 
     n = init(false);
