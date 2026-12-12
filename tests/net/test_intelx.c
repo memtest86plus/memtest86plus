@@ -130,9 +130,13 @@ int main(void)
     assert(intelx_memtest_start(&n) && (pci_command & 4));
 #if CONFIG_NET_RX
     assert((regs[INTELX_MAXFRS / 4] & INTELX_MAXFRS_MFS_MASK) ==
-           INTELX_MAXFRS_MFS_DEFAULT);
+           INTELX_MAXFRS_MFS(NET_RX_FRAME_MAX));
     assert((regs[INTELX_SRRCTL / 4] & INTELX_SRRCTL_BSIZE_MASK) ==
            INTELX_SRRCTL_BSIZE_DEFAULT);
+    assert(INTEL_RX_MAX_LEN >= 1024);
+    assert(INTELX_SRRCTL_BSIZE_DEFAULT == INTELX_SRRCTL_BSIZE(1));
+    assert((regs[INTELX_SRRCTL / 4] & INTELX_SRRCTL_BSIZE_MASK) ==
+           INTELX_SRRCTL_BSIZE(1));
     assert(regs[INTELX_FCTRL / 4] & INTELX_FCTRL_BAM);
     assert(!(regs[INTELX_FCTRL / 4] & (INTELX_FCTRL_UPE | INTELX_FCTRL_MPE)));
 #else

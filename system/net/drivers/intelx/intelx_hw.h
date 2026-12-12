@@ -81,8 +81,11 @@ FILE_SECBOOT ( PERMITTED );
 /** Split Receive Control Register */
 #define INTELX_SRRCTL 0x02100UL
 #define INTELX_SRRCTL_BSIZE(kb)	( (kb) << 0 )	/**< Receive buffer size */
-#define INTELX_SRRCTL_BSIZE_DEFAULT INTELX_SRRCTL_BSIZE ( 0x02 )
+/* memtest86+ adaptation: keep the DMA buffer within INTEL_RX_MAX_LEN. */
+#define INTELX_SRRCTL_BSIZE_DEFAULT INTELX_SRRCTL_BSIZE ( 0x01 )
 #define INTELX_SRRCTL_BSIZE_MASK INTELX_SRRCTL_BSIZE ( 0x1f )
+_Static_assert ( INTEL_RX_MAX_LEN >= 1024,
+		 "Intelx RX iobuf is smaller than the SRRCTL buffer" );
 
 /** Receive DMA Control Register */
 #define INTELX_RDRXCTL 0x02f00UL
@@ -110,8 +113,9 @@ FILE_SECBOOT ( PERMITTED );
 /** Maximum Frame Size Register */
 #define INTELX_MAXFRS 0x04268UL
 #define INTELX_MAXFRS_MFS(len)	( (len) << 16 )	/**< Maximum frame size */
+/* memtest86+ adaptation: reduce max packet size */
 #define INTELX_MAXFRS_MFS_DEFAULT \
-	INTELX_MAXFRS_MFS ( ETH_FRAME_LEN + 4 /* VLAN */ + 4 /* CRC */ )
+	INTELX_MAXFRS_MFS ( NET_RX_FRAME_MAX )
 #define INTELX_MAXFRS_MFS_MASK	INTELX_MAXFRS_MFS ( 0xffffU )
 
 /** Link Status Register */

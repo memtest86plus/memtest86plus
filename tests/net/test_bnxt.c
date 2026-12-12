@@ -182,9 +182,45 @@ static void test_hardening(void)
     assert(bp.rx.drop_len == 3);
 }
 
+static void test_arena_sizing(void)
+{
+    /* Mirror net_init(): the driver memory covers the interface, the log
+     * queue and the driver's own allocations, rounded up to a page, minus
+     * the trailing guard.  Then replay the real allocation order and
+     * alignment.  The final iobuf data block is the one that used to fail
+     * by 16 bytes, leaving RX and TX with no buffers. */
+    size_t required = sizeof(net_interface_t) + bnxt_memtest_memory_size() +
+                      sizeof(net_queue_t);
+    size_t bytes = (required + 4095) & ~(size_t)4095;
+    if (bytes - required < 4 * sizeof(uint32_t)) {
+        bytes += 4096;
+    }
+    bytes += 4096; /* net_init() alignment page */
+    net_arena_t arena = {.cpu = 0x100000, .size = bytes - 4 * sizeof(uint32_t)};
+    uint32_t off;
+
+    assert(net_arena_take(&arena, sizeof(net_interface_t), 16, &off) != NULL);
+    assert(net_arena_take(&arena, sizeof(net_queue_t), 16, &off) != NULL);
+    assert(net_arena_take(&arena, sizeof(bnxt_memtest_state_t), 16, &off) != NULL);
+    assert(net_arena_take(&arena, sizeof(struct net_device) + sizeof(struct bnxt), 16, &off) != NULL);
+    assert(net_arena_take(&arena, REQ_BUFFER_SIZE, REQ_BUFFER_SIZE, &off) != NULL);
+    assert(net_arena_take(&arena, RESP_BUFFER_SIZE, RESP_BUFFER_SIZE, &off) != NULL);
+    assert(net_arena_take(&arena, DMA_BUFFER_SIZE, DMA_BUFFER_SIZE, &off) != NULL);
+    assert(net_arena_take(&arena, TX_RING_BUFFER_SIZE, DMA_ALIGN_4K, &off) != NULL);
+    assert(net_arena_take(&arena, RX_RING_BUFFER_SIZE, DMA_ALIGN_4K, &off) != NULL);
+    assert(net_arena_take(&arena, CQ_RING_BUFFER_SIZE, BNXT_DMA_ALIGNMENT, &off) != NULL);
+    assert(net_arena_take(&arena, NQ_RING_BUFFER_SIZE, BNXT_DMA_ALIGNMENT, &off) != NULL);
+    assert(net_arena_take(&arena,
+                          IPXE_COMPAT_IOBUF_COUNT * sizeof(struct io_buffer), 16, &off) != NULL);
+    assert(net_arena_take(&arena,
+                          IPXE_COMPAT_IOBUF_COUNT * IPXE_COMPAT_IOBUF_SIZE, 4096, &off) != NULL);
+}
+
 int main(void)
 {
     assert(TEST_BUDGET_FITS(bnxt_memtest_memory_size(), BNXT_MEMORY_BUDGET));
+    test_arena_sizing();
+    assert(MAX_ETHERNET_PACKET_BUFFER_SIZE == NET_RX_FRAME_MAX);
     assert(bnxt_memtest_match(0x14e4, 0x1750) != NULL);
     assert(bnxt_memtest_match(0x14e4, 0x1761) != NULL);
     assert(bnxt_memtest_match(0x14e4, 0x1762) != NULL);

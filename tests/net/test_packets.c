@@ -88,6 +88,13 @@ int main(void)
     write_be32(reply + 28, 0xc0000202);
     memcpy(reply + 32, n.mac, 6);
     write_be32(reply + 38, 0xc0000201);
+    unsigned drops = n.rx_drops;
+    uint8_t oversize[NET_RX_FRAME_MAX + 1];
+    memset(oversize, 0, sizeof oversize);
+    memcpy(oversize, reply, sizeof reply);
+    oversize[18] = 6;
+    net_ethernet_receive(&n, oversize, NET_RX_FRAME_MAX + 1);
+    assert(!n.neighbor_valid && n.rx_drops == drops + 1);
     reply[18] = 5;
     net_ethernet_receive(&n, reply, sizeof reply);
     assert(!n.neighbor_valid);
@@ -174,32 +181,43 @@ int main(void)
     assert(sends == r_sends + 5);
     now = 0;
 
+    /* A link-up reset clears arp_retries; the reply is still ours. */
+    n.neighbor_valid = false;
+    n.arp_retries = 0;
+    net_ethernet_receive(&n, reply, sizeof reply);
+    assert(n.neighbor_valid);
+
     /* Frames that cannot reach the ARP path are counted, not silent. */
-    unsigned drops = n.rx_drops;
     uint8_t junk[60];
     memcpy(junk, reply, sizeof junk);
     net_ethernet_receive(&n, junk, 41); /* short */
-    assert(n.rx_drops == drops + 1);
+    assert(n.rx_drops == drops + 3);
     memcpy(junk, reply, sizeof junk);
     memcpy(junk, mac, 6); /* foreign destination */
     net_ethernet_receive(&n, junk, sizeof junk);
-    assert(n.rx_drops == drops + 2);
+    assert(n.rx_drops == drops + 4);
     memcpy(junk, reply, sizeof junk);
     write_be16(junk + 12, 0x0800); /* not ARP */
     net_ethernet_receive(&n, junk, sizeof junk);
-    assert(n.rx_drops == drops + 2 && n.rx_other == 1);
+    assert(n.rx_drops == drops + 4 && n.rx_other == 1);
+    memcpy(junk, reply, sizeof junk);
+    memcpy(junk + 6, n.mac, 6); /* reflected from us */
+    net_ethernet_receive(&n, junk, sizeof junk);
+    assert(n.rx_drops == drops + 5);
 
     /* Non-ARP frames skip source validation after the destination check. */
+    unsigned fast_drops = n.rx_drops;
+    unsigned fast_other = n.rx_other;
     memcpy(junk, reply, sizeof junk);
     write_be16(junk + 12, 0x0800);
     memcpy(junk + 6, n.mac, 6); /* reflected source is irrelevant here */
     net_ethernet_receive(&n, junk, sizeof junk);
-    assert(n.rx_drops == drops + 2 && n.rx_other == 2);
+    assert(n.rx_drops == fast_drops && n.rx_other == fast_other + 1);
     memcpy(junk, reply, sizeof junk);
     write_be16(junk + 12, 0x0800);
     memcpy(junk, mac, 6); /* foreign destination */
     net_ethernet_receive(&n, junk, sizeof junk);
-    assert(n.rx_drops == drops + 3 && n.rx_other == 2);
+    assert(n.rx_drops == fast_drops + 1 && n.rx_other == fast_other + 1);
 
     assert(net_udp_send(&n, "abc", 3));
     const uint8_t *ip = sent.bytes + 14, *udp = ip + 20;
@@ -287,8 +305,27 @@ int main(void)
     assert(!net_arp_announce(&n, now) && n.tx_errors == announce_errors + 1);
     tx_fail = false;
 
+    /* Using a valid entry refreshes it, so a long quiet test does not
+     * force a re-resolve for the first record afterwards. */
+    now = 50000;
+    assert(net_udp_send(&n, "r", 1));
+    assert(n.ip_id == (uint16_t)(id_before + 1));
+    unsigned sends_before = sends;
+    now = 100000;
+    assert(net_udp_send(&n, "r", 1));
+    assert(sends == sends_before + 1);
+
+    /* The hard maximum forces revalidation even under continuous use. */
+    for (now = 150000; now <= 290000; now += 50000) {
+        assert(net_udp_send(&n, "r", 1));
+    }
+    now = 300001;
+    sends_before = sends;
+    assert(!net_udp_send(&n, "r", 1));
+    assert(sends == sends_before + 1); /* ARP request */
+
     n.target.gateway_ip = 0xc00002fe;
-    now = 60001;
+    now = 302001;
     assert(!net_udp_send(&n, "x", 1));
     assert(read_be32(sent.bytes + 38) == 0xc00002fe);
     for (unsigned i = 1; i < 8; i++) {
@@ -297,16 +334,20 @@ int main(void)
     }
     assert(!n.neighbor_valid && n.arp_deadline > now);
 
-    /* A probe from 0.0.0.0 must not draw a reply or update the cache. */
+    /* A request claiming our source address signals a duplicate IP. */
     uint8_t request[60];
     memcpy(request, reply, sizeof request);
     write_be16(request + 20, 1);          /* ARP request */
     write_be32(request + 28, 0xc0000201); /* sender IP = our source */
     write_be32(request + 38, 0xc0000201); /* target IP = our source */
     unsigned duplicate_sends = sends;
-    n.duplicate_ip = 0;
+    n.duplicate_ip = UINT32_MAX - 1;
     net_ethernet_receive(&n, request, sizeof request);
-    assert(sends == duplicate_sends && n.duplicate_ip == 1);
+    assert(sends == duplicate_sends && n.duplicate_ip == UINT32_MAX);
+    net_ethernet_receive(&n, request, sizeof request);
+    assert(sends == duplicate_sends && n.duplicate_ip == UINT32_MAX);
+
+    /* A probe from 0.0.0.0 must not draw a reply or update the cache. */
     uint8_t probe[60];
     memcpy(probe, request, sizeof probe);
     write_be32(probe + 28, 0);

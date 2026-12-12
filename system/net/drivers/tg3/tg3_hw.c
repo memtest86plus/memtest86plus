@@ -2195,7 +2195,11 @@ if ( netdev_rx_enabled(tp->dev) ) {
 
 	__tg3_set_mac_addr(tp,0);
 
-#define	TG3_MAX_MTU	1522
+/* memtest86+ adaptation: reduce max packet size.  The MAC MTU filter
+ * drops frames above NET_RX_FRAME_MAX, so tg3_rx_complete() does not need
+ * a software length check; TG3_RX_STD_DMA_SZ is sized to hold them.
+ */
+#define	TG3_MAX_MTU	NET_RX_FRAME_MAX
 	/* MTU + ethernet header + FCS + optional VLAN tag */
 	tw32(MAC_RX_MTU_SIZE, TG3_MAX_MTU);
 

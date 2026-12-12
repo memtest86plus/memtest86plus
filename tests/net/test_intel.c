@@ -126,10 +126,13 @@ int main(void)
 
     net_interface_t n = init(0x10d3);
     assert(intel_memtest_start(&n) && (pci_command & 4));
+    assert(INTEL_RX_MAX_LEN == INTEL_RX_BSIZE);
     assert(INTEL_RX_MAX_LEN >= NET_RX_FRAME_MAX);
 #if CONFIG_NET_RX
     assert(regs[INTEL_RCTL / 4] & INTEL_RCTL_EN);
     assert(!(regs[INTEL_RCTL / 4] & (INTEL_RCTL_UPE | INTEL_RCTL_MPE)));
+    assert((regs[INTEL_RCTL / 4] & INTEL_RCTL_BSIZE_BSEX_MASK) ==
+           INTEL_RCTL_BSIZE_1024);
 #else
     assert(!(regs[INTEL_RCTL / 4] & INTEL_RCTL_EN));
 #endif
@@ -151,6 +154,19 @@ int main(void)
     assert(!nic->rx.desc);
 #endif
 
+    uint8_t rx_storage[INTEL_RX_MAX_LEN];
+    struct io_buffer rx_iob = {
+        .head = rx_storage,
+        .data = rx_storage,
+        .tail = rx_storage,
+        .end = rx_storage + INTEL_RX_MAX_LEN,
+    };
+    assert(!intel_rx_length_ok(NULL, 0));
+    assert(intel_rx_length_ok(&rx_iob, INTEL_RX_MAX_LEN));
+    assert(!intel_rx_length_ok(&rx_iob, INTEL_RX_MAX_LEN + 1));
+    rx_iob.end = rx_storage + INTEL_RX_MAX_LEN - 1;
+    assert(!intel_rx_length_ok(&rx_iob, INTEL_RX_MAX_LEN));
+
     uint8_t frame[60] = {42};
     assert(intel_memtest_transmit(netdrv_memtest_state(&n), frame, sizeof frame));
     frame[0] = 99;
@@ -168,6 +184,11 @@ int main(void)
     intel_memtest_poll(netdrv_memtest_state(&relocated));
     assert(received == 1 && nic->rx.cons == 1);
 
+    ((uint8_t *)nic->rx_iobuf[1]->data)[0] = 99;
+    nic->rx.desc[1].std.length = INTEL_RX_MAX_LEN + 1;
+    nic->rx.desc[1].std.status = INTEL_DESC_STATUS_DD | INTEL_DESC_STATUS_EOP;
+    intel_memtest_poll(netdrv_memtest_state(&relocated));
+    assert(received == 1 && nic->rx.cons == 2);
 #endif
     regs[INTEL_CTRL / 4] = 0x11111111;
     regs[INTEL_STATUS / 4] = 0x22222222;

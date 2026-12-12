@@ -11,7 +11,8 @@
 #define NET_MAX_TARGETS 4
 #define NET_MAX_CONTROLLERS 32
 #define NET_PAYLOAD_MAX 256
-#define NET_FRAME_MAX 1518
+/* Largest generated frame is 298 bytes (14 + 20 + 8 + 256). */
+#define NET_FRAME_MAX 512
 #define NET_SMALL_FRAME_MAX 64
 /* 32 data slots plus the reserved boundary slots; the queue was deliberately
  * enlarged from 16 so a burst of diagnostics survives a slow service pass. */

@@ -107,6 +107,7 @@ static net_interface_t init(void)
 int main(void)
 {
     assert(TEST_BUDGET_FITS(tg3_memtest_memory_size(), TG3_MEMORY_BUDGET));
+    assert(TG3_MAX_MTU == NET_RX_FRAME_MAX);
     assert(tg3_memtest_match(0x14e4, 0x1657) != NULL);
     assert(tg3_memtest_match(0x14e4, 0x1653) != NULL);
     assert(tg3_memtest_match(0x14e4, 0xffff) == NULL);

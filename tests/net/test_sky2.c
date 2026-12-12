@@ -136,6 +136,21 @@ int main(void)
     assert(sky2_memtest_match(0x11ab, 0xffff) == NULL);
     assert(sky2_memtest_match(0x8086, 0x4363) == NULL);
 
+    uint8_t rx_storage[NET_RX_FRAME_MAX];
+    struct io_buffer rx_iob = {
+        .head = rx_storage,
+        .data = rx_storage,
+        .tail = rx_storage,
+        .end = rx_storage + NET_RX_FRAME_MAX,
+    };
+    struct sky2_port len_port = {.rx_data_size = NET_RX_FRAME_MAX};
+    assert(!sky2_rx_length_ok(&len_port, NULL, 0));
+    assert(sky2_rx_length_ok(&len_port, &rx_iob, NET_RX_FRAME_MAX));
+    assert(!sky2_rx_length_ok(&len_port, &rx_iob, NET_RX_FRAME_MAX + 1));
+    rx_iob.end = rx_storage + NET_RX_FRAME_MAX - 1;
+    assert(!sky2_rx_length_ok(&len_port, &rx_iob, NET_RX_FRAME_MAX));
+    assert((((NET_RX_FRAME_MAX + 7) & ~7U) - 8) / sizeof(uint32_t) <= 0x1ff);
+
     net_interface_t n = init();
     n.arena.size = 0;
     assert(!sky2_memtest_start(&n));

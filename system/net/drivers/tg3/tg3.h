@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <ipxe/compiler.h>
 #include <ipxe/io.h>
+#include "../../net.h"
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -3333,6 +3334,10 @@ struct tg3 {
 #define	TG3_DMA_ALIGNMENT	16
 
 #define TG3_RX_STD_DMA_SZ		(1536 + 64 + 2)
+_Static_assert(TG3_RX_STD_DMA_SZ > NET_RX_FRAME_MAX,
+	       "tg3 RX DMA buffer must exceed the software RX cap");
+_Static_assert((TG3_RX_STD_DMA_SZ - 64 - 2) >= NET_RX_FRAME_MAX,
+	       "tg3 RX descriptor length cannot hold the software RX cap");
 
 u32 tg3_read_indirect_reg32(struct tg3 *tp, u32 off);
 void tg3_write_indirect_reg32(struct tg3 *tp, u32 off, u32 val);

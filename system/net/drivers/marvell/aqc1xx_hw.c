@@ -426,6 +426,18 @@ static void atl_poll_tx ( struct net_device *netdev ) {
 }
 
 /**
+* Check receive descriptor length
+*
+* @v iob		Receive I/O buffer
+* @v len		Completed length
+* @ret ok		Length is safe to hand off
+*/
+static bool atl_rx_length_ok ( struct io_buffer *iob, size_t len ) {
+	return ( iob && ( len <= ATL_RX_MAX_LEN ) &&
+		 ( len <= iob_tailroom ( iob ) ) );
+}
+
+/**
 * Poll for received packets
 *
 * @v netdev		Network device
@@ -451,9 +463,17 @@ static void atl_poll_rx ( struct net_device *netdev ) {
 		iobuf = nic->iobufs[nic->rx_ring.sw_head];
 		nic->iobufs[nic->rx_ring.sw_head] = NULL;
 		len = le16_to_cpu ( rx->pkt_len );
+
+		/* Hand off to network stack, after validating the length */
+		if ( ! atl_rx_length_ok ( iobuf, len ) ) {
+			DBGC ( nic, "AQUANTIA: %p RX[%d] error (length %zd)\n",
+			    nic, nic->rx_ring.sw_head, len );
+			netdev_rx_err ( netdev, iobuf, -EIO );
+			atl_ring_next_dx ( &nic->rx_ring.sw_head );
+			continue;
+		}
 		iob_put ( iobuf, len );
 
-		/* Hand off to network stack */
 		DBGC ( nic, "AQUANTIA: %p RX[%d] complete (length %zd)\n",
 		    nic, nic->rx_ring.sw_head, len );
 

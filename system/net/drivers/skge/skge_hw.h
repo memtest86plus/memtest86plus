@@ -37,8 +37,12 @@ FILE_LICENCE ( GPL2_ONLY );
 
 /* mdeck used a 16 byte alignment, but datasheet says 8 bytes is sufficient */
 #define SKGE_RING_ALIGN		8
+/* DMA buffer size; NET_RX_FRAME_MAX is enforced by the shared receive path. */
 #define RX_BUF_SIZE		1536
 #define PHY_RETRIES	        1000
+
+_Static_assert(RX_BUF_SIZE >= 1518, "skge RX buffer cannot hold a standard Ethernet frame");
+_Static_assert(RX_BUF_SIZE > NET_RX_FRAME_MAX, "skge RX DMA buffer must be decoupled from the software RX cap");
 
 #define TX_RING_SIZE	( NUM_TX_DESC * sizeof ( struct skge_rx_desc ) )
 #define RX_RING_SIZE	( NUM_RX_DESC * sizeof ( struct skge_tx_desc ) )

@@ -41,7 +41,13 @@ FILE_LICENCE ( BSD2 );
 #define ATL2_BAR_SIZE   0x40000
 #define ATL_RING_SIZE  64
 #define ATL_RING_ALIGN 128
-#define ATL_RX_MAX_LEN 2048
+/* memtest86+ adaptation: the DMA buffer is one 1 KiB hardware unit; the
+ * shared receive path enforces NET_RX_FRAME_MAX. */
+#define ATL_RX_MAX_LEN 1024
+_Static_assert ( ATL_RX_MAX_LEN >= 1024,
+		 "Marvell RX iobuf is smaller than one DMA buffer unit" );
+_Static_assert ( ( ATL_RX_MAX_LEN % 1024U ) == 0,
+		 "Marvell RX length must be a whole number of 1 KiB units" );
 /* memtest86+ adaptation: leave half of the shared iobuf pool for transmit. */
 #define ATL_RX_BUFFERS 16
 

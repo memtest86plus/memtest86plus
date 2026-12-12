@@ -276,6 +276,7 @@ enum realtek_legacy_status {
 #define RTL_ADV_10000FULL_8127 0x1000
 #define RTL_MAC0_BKP 0x19e0
 #define RTL_RMS 0xda
+#define RTL_RMS_ACCEPT_VLAN 0x8000
 
 /** C+ Command Register (word) */
 #define RTL_CPCR 0xe0
@@ -292,8 +293,8 @@ enum realtek_legacy_status {
 #define RTL_NUM_RX_DESC 4
 
 /** Receive buffer length */
-#define RTL_RX_MAX_LEN \
-	( ETH_FRAME_LEN + 4 /* VLAN */ + 4 /* CRC */ + 4 /* extra space */ )
+/* memtest86+ adaptation: reduce max packet size */
+#define RTL_RX_MAX_LEN NET_RX_FRAME_MAX
 
 /** A Realtek descriptor ring */
 struct realtek_ring {

@@ -147,6 +147,7 @@ struct intel_descriptor {
 #define INTEL_RCTL_BSIZE_BSEX(bsex,bsize) \
 	( ( (bsize) << 16 ) | ( (bsex) << 25 ) ) /**< Buffer size */
 #define INTEL_RCTL_BSIZE_2048	INTEL_RCTL_BSIZE_BSEX ( 0, 0 )
+#define INTEL_RCTL_BSIZE_1024	INTEL_RCTL_BSIZE_BSEX ( 0, 1 )
 #define INTEL_RCTL_BSIZE_BSEX_MASK INTEL_RCTL_BSIZE_BSEX ( 1, 3 )
 #define INTEL_RCTL_SECRC	0x04000000UL	/**< Strip CRC */
 
@@ -185,7 +186,18 @@ struct intel_descriptor {
 #define INTEL_RX_FILL 8
 
 /** Receive buffer length */
-#define INTEL_RX_MAX_LEN 2048
+/* memtest86+ adaptation: the DMA buffer is a 1 KiB hardware unit; the
+ * shared receive path enforces NET_RX_FRAME_MAX. */
+#define INTEL_RX_MAX_LEN 1024
+
+/** Receive DMA buffer length
+ *
+ * This must match INTEL_RX_MAX_LEN, since the I/O buffers handed to
+ * the hardware are only INTEL_RX_MAX_LEN bytes long.
+ */
+#define INTEL_RX_BSIZE 1024
+_Static_assert ( INTEL_RX_MAX_LEN == INTEL_RX_BSIZE,
+		 "Intel RX DMA buffer does not match RX iobuf size" );
 
 /** Transmit packet buffer size */
 #define INTEL_TXPBS 0x03404UL

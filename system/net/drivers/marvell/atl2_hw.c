@@ -100,7 +100,10 @@ static int atl2_hw_fw_init_ ( struct atl_nic *nic ) {
 	atl2_hw_write_shared_in_ ( nic, ATL2_LINK_CTRL_IN_OFF, &val, 1 );
 
 	atl2_hw_read_shared_in_ ( nic, ATL2_MTU_IN_OFF, &val, 1 );
-	val = 16352;
+	/* memtest86+ adaptation: firmware MTU filters frames above
+	 * NET_RX_FRAME_MAX; atl_poll_rx() validates descriptor lengths.
+	 */
+	val = NET_RX_FRAME_MAX;
 	atl2_hw_write_shared_in_ ( nic, ATL2_MTU_IN_OFF, &val, 1 );
 
 	atl2_hw_read_shared_in_ ( nic, ATL2_LINK_OPTS_IN_OFF, &val, 1 );

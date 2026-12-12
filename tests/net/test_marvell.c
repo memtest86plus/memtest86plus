@@ -133,6 +133,23 @@ static net_interface_t init(uint16_t device)
 int main(void)
 {
     assert(TEST_BUDGET_FITS(marvell_memtest_memory_size(), MARVELL_MEMORY_BUDGET));
+    assert(ATL_RX_MAX_LEN >= NET_RX_FRAME_MAX);
+    assert(ATL_RX_MAX_LEN / 1024U == 1);
+    assert((ATL_RX_MAX_LEN % 1024U) == 0);
+
+    uint8_t rx_storage[ATL_RX_MAX_LEN];
+    struct io_buffer rx_iob = {
+        .head = rx_storage,
+        .data = rx_storage,
+        .tail = rx_storage,
+        .end = rx_storage + ATL_RX_MAX_LEN,
+    };
+    assert(!atl_rx_length_ok(NULL, 0));
+    assert(atl_rx_length_ok(&rx_iob, ATL_RX_MAX_LEN));
+    assert(!atl_rx_length_ok(&rx_iob, ATL_RX_MAX_LEN + 1));
+    rx_iob.end = rx_storage + ATL_RX_MAX_LEN - 1;
+    assert(!atl_rx_length_ok(&rx_iob, ATL_RX_MAX_LEN));
+
     assert(marvell_memtest_match(0x1d6a, 0x0001) != NULL);
     assert(marvell_memtest_match(0x1d6a, 0x00c0) != NULL);
     assert(marvell_memtest_match(0x1d6a, 0x34c0) != NULL);

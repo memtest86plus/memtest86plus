@@ -455,6 +455,18 @@ static uint32_t intel_status_rx ( struct intel_descriptor *rx, size_t *len ) {
 	return status;
 }
 
+/**
+ * Check receive descriptor length
+ *
+ * @v iob		Receive I/O buffer
+ * @v len		Completed length
+ * @ret ok		Length is safe to hand off
+ */
+static bool intel_rx_length_ok ( struct io_buffer *iob, size_t len ) {
+	return ( iob && ( len <= INTEL_RX_MAX_LEN ) &&
+		 ( len <= iob_tailroom ( iob ) ) );
+}
+
 /******************************************************************************
  *
  * Network device interface
@@ -706,8 +718,11 @@ if ( netdev_rx_enabled(netdev) ) {
 if ( netdev_rx_enabled(netdev) ) {
 	rctl = readl ( intel->regs + INTEL_RCTL );
 	rctl &= ~( INTEL_RCTL_BSIZE_BSEX_MASK );
+	/* memtest86+ adaptation: RCTL BSIZE must match INTEL_RX_MAX_LEN;
+	 * intel_poll_rx() also validates descriptor lengths before use.
+	 */
 	rctl |= ( INTEL_RCTL_EN | INTEL_RCTL_BAM |
-		  INTEL_RCTL_BSIZE_2048 | INTEL_RCTL_SECRC );
+		  INTEL_RCTL_BSIZE_1024 | INTEL_RCTL_SECRC );
 	writel ( rctl, intel->regs + INTEL_RCTL );
 
 	/* Fill receive ring */
@@ -857,15 +872,16 @@ static void intel_poll_rx ( struct net_device *netdev ) {
 		/* Populate I/O buffer */
 		iobuf = intel->rx_iobuf[rx_idx];
 		intel->rx_iobuf[rx_idx] = NULL;
-		iob_put ( iobuf, len );
 
-		/* Hand off to network stack */
-		if ( status != INTEL_DESC_STATUS_EOP ) {
+		/* Hand off to network stack, after validating the length */
+		if ( ( status != INTEL_DESC_STATUS_EOP ) ||
+		     ! intel_rx_length_ok ( iobuf, len ) ) {
 			DBGC ( intel, "INTEL %p RX %d error (length %zd):\n",
 			       intel, rx_idx, len );
 			DBGC_HDA ( intel, 0, rx, sizeof ( *rx ) );
 			netdev_rx_err ( netdev, iobuf, -EIO );
 		} else {
+			iob_put ( iobuf, len );
 			DBGC2 ( intel, "INTEL %p RX %d complete (length %zd)\n",
 				intel, rx_idx, len );
 			netdev_rx ( netdev, iobuf );

@@ -14,16 +14,17 @@
 #ifndef CONFIG_NET_RX
 #define CONFIG_NET_RX 0
 #endif
-
-/* Maximum accepted received Ethernet frame, including VLAN tags and FCS. */
-#define NET_RX_FRAME_MAX 1024
-
 #ifndef CONFIG_NET_DIAGS
 #define CONFIG_NET_DIAGS 0
 #endif
 
 /* Maximum controllers returned by net_info(). */
 #define NET_INFO_MAX 16
+
+/* Maximum accepted received Ethernet frame, including VLAN tags and FCS.
+ * Nothing the stack consumes is close to 512 bytes; drivers may keep a
+ * larger hardware DMA unit and let the shared receive path drop the rest. */
+#define NET_RX_FRAME_MAX 512
 
 /* Driver-specific diagnostic words captured after controller start. */
 #define NET_DIAG_WORDS 32
@@ -33,7 +34,15 @@ typedef struct {
     uint8_t bus, device, function;
     uint16_t vendor, device_id;
     uint8_t revision, driver, state;
+    uint8_t mode;
+    uint8_t skip; /* 0 none, 1 budget, 2 arena, 3 prepare */
+    uint8_t arp_retries;
     bool link_up;
+    bool neighbor_valid;
+    uint32_t records_lost;
+    uint32_t loss_ts_ds;
+    uint32_t queue_depth;
+    uint32_t duplicate_ip;
 #if CONFIG_NET_DIAGS
     uint32_t diag[NET_DIAG_WORDS];
 #endif
@@ -65,6 +74,7 @@ bool net_reinit(int cpu);
 void net_show_status(void);
 size_t net_info(net_info_t *out, size_t capacity);
 bool net_info_at(size_t slot, net_info_t *out);
+void net_diag_refresh(void);
 const char *net_driver_name(uint8_t driver);
 void net_poll(int cpu);
 void net_set_owner(int cpu);
@@ -136,6 +146,9 @@ static inline bool net_info_at(size_t slot, net_info_t *out)
     (void)slot;
     (void)out;
     return false;
+}
+static inline void net_diag_refresh(void)
+{
 }
 static inline const char *net_driver_name(uint8_t driver)
 {

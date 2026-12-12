@@ -251,6 +251,7 @@ int main(void)
     net_write32(0x10000 + RTL_MISC, RTL_MISC_RXDV_DIS | 0x12340000u);
     assert(realtek_memtest_start(&n) && (command & 4));
     assert(net_read32(0x10000 + RTL_MISC) == 0x12340000u);
+    assert(RTL_RX_MAX_LEN == NET_RX_FRAME_MAX);
 #if CONFIG_NET_RX
     assert(net_read16(0x10000 + RTL_RMS) == RTL_RX_MAX_LEN);
     assert(net_read32(0x10000 + RTL_MAR0) == 0);
@@ -326,7 +327,8 @@ int main(void)
     n = init_rtl8127(0x6c900000);
     assert(realtek_memtest_start(&n) && (command & 4));
 #if CONFIG_NET_RX
-    assert(net_read16(0x10000 + RTL_RMS) == RTL_RX_MAX_LEN);
+    assert(net_read16(0x10000 + RTL_RMS) ==
+           (RTL_RX_MAX_LEN | RTL_RMS_ACCEPT_VLAN));
 #else
     assert(!(net_read8(0x10000 + RTL_CR) & RTL_CR_RE));
 #endif

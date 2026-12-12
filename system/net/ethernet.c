@@ -7,6 +7,8 @@
 
 _Static_assert(ETH_MIN_FRAME_LEN >= ETH_HEADER_LEN, "minimum Ethernet frame includes its header");
 _Static_assert(ETH_MIN_FRAME_LEN <= NET_FRAME_MAX, "padded Ethernet frame fits the packet buffer");
+_Static_assert(NET_RX_FRAME_MAX >= 64, "RX frame limit is below the Ethernet minimum");
+_Static_assert(NET_RX_FRAME_MAX <= NET_FRAME_MAX, "RX frame limit exceeds the packet buffer");
 
 const uint8_t net_broadcast[MAC_ADDR_LEN] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
@@ -57,7 +59,7 @@ void net_ethernet_receive(net_interface_t *n, const uint8_t *frame, size_t lengt
         return;
     }
     /* Drop undersize/oversize frames. */
-    if (length < ARP_PACKET_LEN || length > NET_FRAME_MAX) {
+    if (length < ARP_PACKET_LEN || length > NET_RX_FRAME_MAX) {
         net_counter_increment(&n->rx_drops);
         return;
     }

@@ -131,6 +131,9 @@ static net_interface_t init(void)
 int main(void)
 {
     assert(TEST_BUDGET_FITS(skge_memtest_memory_size(), SKGE_MEMORY_BUDGET));
+    assert(RX_BUF_SIZE >= 1518);
+    assert(RX_BUF_SIZE > NET_RX_FRAME_MAX);
+    assert(RX_BUF_SIZE <= IPXE_COMPAT_IOBUF_SIZE);
 
     uint8_t rx_storage[RX_BUF_SIZE];
     struct io_buffer rx_iob = {
@@ -143,6 +146,9 @@ int main(void)
     assert(skge_rx_length_ok(&rx_iob, 1518));
     assert(skge_rx_length_ok(&rx_iob, RX_BUF_SIZE));
     assert(!skge_rx_length_ok(&rx_iob, RX_BUF_SIZE + 1));
+    rx_iob.end = rx_storage + NET_RX_FRAME_MAX;
+    assert(skge_rx_length_ok(&rx_iob, NET_RX_FRAME_MAX));
+    assert(!skge_rx_length_ok(&rx_iob, NET_RX_FRAME_MAX + 1));
 
     assert(skge_memtest_match(0x10b7, 0x1700) != NULL);
     assert(skge_memtest_match(0x1737, 0x1064) != NULL);

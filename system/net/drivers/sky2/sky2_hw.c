@@ -1075,9 +1075,12 @@ static int sky2_rx_start(struct sky2_port *sky2)
 		rx_set_checksum(sky2);
 
 	/* Space needed for frame data + headers rounded up */
-	size = (ETH_FRAME_LEN + 8) & ~7;
+	/* memtest86+ adaptation: reduce max packet size */
+	size = (NET_RX_FRAME_MAX + 7) & ~7;
 
 	/* Stopping point for hardware truncation */
+	_Static_assert((((NET_RX_FRAME_MAX + 7) & ~7U) - 8) / sizeof(u32) <= 0x1ff,
+		       "sky2 RX truncation threshold exceeds 9 bits");
 	thresh = (size - 8) / sizeof(u32);
 
 	sky2->rx_data_size = size;
@@ -1558,6 +1561,13 @@ static void sky2_phy_intr(struct sky2_hw *hw, unsigned port)
 	}
 }
 
+static bool sky2_rx_length_ok(struct sky2_port *sky2,
+			      struct io_buffer *iob, unsigned int length)
+{
+	return iob && length <= sky2->rx_data_size &&
+	       length <= iob_tailroom(iob);
+}
+
 /* Normal packet - take iob from ring element and put in a new one  */
 static struct io_buffer *receive_new(struct sky2_port *sky2,
 				     struct rx_ring_info *re,
@@ -1617,6 +1627,8 @@ static struct io_buffer *sky2_receive(struct net_device *dev,
 		goto len_error;
 
 okay:
+	if (!sky2_rx_length_ok(sky2, re->iob, length))
+		goto len_error;
 	iob = receive_new(sky2, re, length);
 resubmit:
 	sky2_rx_submit(sky2, re);

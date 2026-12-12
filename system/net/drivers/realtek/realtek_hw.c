@@ -1488,7 +1488,8 @@ if ( netdev_rx_enabled(netdev) ) {
 		/* memtest86+ adaptation: RMS filters frames above
 		 * RTL_RX_MAX_LEN; realtek_poll_rx() validates lengths too.
 		 */
-		writew ( RTL_RX_MAX_LEN, rtl->regs + RTL_RMS );
+		writew ( ( RTL_RX_MAX_LEN | RTL_RMS_ACCEPT_VLAN ),
+			 rtl->regs + RTL_RMS );
 }
 	}
 
@@ -1706,7 +1707,9 @@ static void realtek_legacy_poll_rx ( struct net_device *netdev ) {
 		/* Extract packet from receive buffer */
 		rx = ( rtl->rxbuf.data + rtl->rxbuf.offset );
 		len = le16_to_cpu ( rx->length );
-		if ( rx->status & cpu_to_le16 ( RTL_STAT_ROK ) ) {
+		/* memtest86+ adaptation: reduce max packet size */
+		if ( ( rx->status & cpu_to_le16 ( RTL_STAT_ROK ) ) &&
+		     ( len <= RTL_RX_MAX_LEN ) ) {
 
 			DBGC2 ( rtl, "REALTEK %p RX offset %x+%zx\n",
 				rtl, rtl->rxbuf.offset, len );
@@ -1899,7 +1902,8 @@ static void realtek_detect ( struct realtek_nic *rtl ) {
 	}
 
 	/* The RX Packet Maximum Size register is present only on
-	 * 8169.  Try to set to our intended MTU.
+	 * 8169.  Try to set to our intended MTU.  The RMS filter drops
+	 * frames above RTL_RX_MAX_LEN; realtek_poll_rx() validates lengths too.
 	 */
 	rms = RTL_RX_MAX_LEN;
 	writew ( rms, rtl->regs + RTL_RMS );

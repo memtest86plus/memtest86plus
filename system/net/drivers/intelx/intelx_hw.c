@@ -226,7 +226,9 @@ if ( netdev_rx_enabled(netdev) ) {
 	fctrl |= INTELX_FCTRL_BAM;
 	writel ( fctrl, intel->regs + INTELX_FCTRL );
 
-	/* Configure receive buffer sizes */
+	/* Configure receive buffer sizes.  SRRCTL must match the software
+	 * RX iobuf size; intel_poll_rx() validates descriptor lengths.
+	 */
 	srrctl = readl ( intel->regs + INTELX_SRRCTL );
 	srrctl &= ~INTELX_SRRCTL_BSIZE_MASK;
 	srrctl |= INTELX_SRRCTL_BSIZE_DEFAULT;
@@ -240,7 +242,10 @@ if ( netdev_rx_enabled(netdev) ) {
 	hlreg0 |= INTELX_HLREG0_JUMBOEN;
 	writel ( hlreg0, intel->regs + INTELX_HLREG0 );
 
-	/* Configure frame size */
+	/* Configure frame size.  MAXFRS filters frames above
+	 * NET_RX_FRAME_MAX; intel_poll_rx() validates descriptor lengths
+	 * as a second line of defence.
+	 */
 	maxfrs = readl ( intel->regs + INTELX_MAXFRS );
 	maxfrs &= ~INTELX_MAXFRS_MFS_MASK;
 	maxfrs |= INTELX_MAXFRS_MFS_DEFAULT;
