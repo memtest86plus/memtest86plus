@@ -256,6 +256,7 @@ static void run_at(uintptr_t addr, int my_cpu)
     uintptr_t *new_start_addr = (uintptr_t *)(addr + startup - _start);
 
     if (my_cpu == 0) {
+        net_suspend();
         // Copy the program code and all data except the stacks.
         memmove((void *)addr, (void *)_start, _stacks - _start);
         // Copy the thread-local storage.
@@ -291,6 +292,7 @@ static void relocate_to(uintptr_t addr)
 {
     uintptr_t *new_start_addr = (uintptr_t *)(addr + startup - _start);
 
+    net_suspend();
     // Copy the program code and all data except the stacks.
     memmove((void *)addr, (void *)_start, _stacks - _start);
     // Zero the thread-local storage.
@@ -426,8 +428,6 @@ static void global_init(void)
 
     tty_init();
 
-    log_start();
-
     smp_init(smp_enabled);
 
     // NUMA needs two proximity domains or more, and one execution context per domain at most (x86-64
@@ -447,11 +447,19 @@ static void global_init(void)
     // tables. So do not access those data structures after this point.
 
     keyboard_init();
+    // net_init() must create the log interfaces before the first MTLOG
+    // record is emitted, and the memory counts must be refreshed after the
+    // pinned allocations.
+    net_init();
 
     // Later allocations must not alter the memory map.
     heap_reserve_runtime();
 
+    config_refresh_memory_counts();
+    log_start();
+
     display_init();
+    net_show_status();
 
     error_init();
 
@@ -511,7 +519,7 @@ static void global_init(void)
 
     if (!load_addr_ok) {
         trace(0, "Cannot relocate program. Press any key to reboot...");
-        while (get_key() == 0) { }
+        while (get_key_service() == 0) { }
         reboot();
     }
 
@@ -863,6 +871,7 @@ static void select_next_master(void)
     do {
         master_cpu = (master_cpu + 1) % num_available_cpus;
     } while (cpu_state[master_cpu] == CPU_STATE_DISABLED);
+    net_set_owner(master_cpu);
 }
 
 //------------------------------------------------------------------------------
@@ -951,7 +960,7 @@ void main(void)
             if (failed) {
                 const char *message = "Failed to start CPU core %i. Press any key to reboot...";
                 display_notice_with_args(strlen(message), message, failed);
-                while (get_key() == 0) { }
+                while (get_key_service() == 0) { }
                 reboot();
             }
             for (int cpu = 0; cpu < num_available_cpus; cpu++) {
@@ -991,6 +1000,10 @@ void main(void)
         __asm__ __volatile__ ("int $1");
     }
 #endif
+
+    SHORT_BARRIER;
+    if (my_cpu == 0) net_resume(master_cpu);
+    SHORT_BARRIER;
 
     // Due to the need to relocate ourselves in the middle of tests, the following
     // code cannot be written in the natural way as a set of nested loops. So we
@@ -1095,6 +1108,7 @@ void main(void)
         if (restart) {
             // The configuration has been changed.
             master_cpu = 0;
+            net_set_owner(master_cpu);
             start_run = true;
             dummy_run = true;
             restart = false;

@@ -48,6 +48,9 @@ trap 'rm -f network_config.h.tmp network_drivers.h.tmp' EXIT HUP INT TERM
         echo "#define CONFIG_NET_$upper $enabled"
     done
 } > network_drivers.h.tmp
+changed=0
 for file in network_config.h network_drivers.h; do
-    if ! cmp -s "$file.tmp" "$file"; then mv "$file.tmp" "$file"; fi
+    if ! cmp -s "$file.tmp" "$file"; then mv "$file.tmp" "$file"; changed=1; fi
  done
+
+if [ "$changed" = 1 ]; then printf "changed\n"; fi

@@ -535,6 +535,21 @@ void log_start(void)
                    " features=\"" NETWORK_FEATURES "\"");
 }
 
+static void log_net_info(void)
+{
+    net_info_t info[NET_INFO_MAX];
+    size_t count = net_info(info, sizeof info / sizeof info[0]);
+    for (size_t i = 0; i < count; i++) {
+        const net_info_t *net = &info[i];
+        slog("net", " pci=%04x:%02x:%02x.%x id=%04x:%04x rev=%02x driver=%s selected=%i",
+             (uintptr_t)0, (uintptr_t)net->bus, (uintptr_t)net->device, (uintptr_t)net->function,
+             (uintptr_t)net->vendor, (uintptr_t)net->device_id, (uintptr_t)net->revision,
+             net_driver_name(net->driver), net->selected ? 1 : 0);
+    }
+}
+
+#define NET_LOG_FLUSH_MS 100
+
 void log_run_start(void)
 {
     if (!enable_tty_log && !enable_net_log) return;
@@ -597,6 +612,10 @@ void log_run_start(void)
         slog_end(pos);
     }
 
+    if (enable_net_log) {
+        net_flush(NET_LOG_FLUSH_MS);
+    }
+    log_net_info();
     log_running = true;
 }
 

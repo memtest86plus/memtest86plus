@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+
 #ifndef NET_H
 #define NET_H
 
@@ -17,6 +18,16 @@
 /* Maximum accepted received Ethernet frame, including VLAN tags and FCS. */
 #define NET_RX_FRAME_MAX 1024
 
+/* Maximum controllers returned by net_info(). */
+#define NET_INFO_MAX 16
+
+typedef struct {
+    uint8_t bus, device, function;
+    uint16_t vendor, device_id;
+    uint8_t revision, driver;
+    bool selected;
+} net_info_t;
+
 /* Keep configuration conditionals at this public boundary. */
 #if CONFIG_NETWORKING
 void net_config_reset(void);
@@ -24,7 +35,16 @@ bool net_config_parse(const char *value, size_t length);
 void net_config_invalid(void);
 bool net_log_enabled(void);
 void net_log_record(const char *record, size_t length);
-void net_flush(uint32_t timeout_ms);
+uint32_t net_flush(uint32_t timeout_ms);
+void net_init(void);
+void net_show_status(void);
+size_t net_info(net_info_t *out, size_t capacity);
+const char *net_driver_name(uint8_t driver);
+void net_poll(int cpu);
+void net_set_owner(int cpu);
+void net_suspend(void);
+void net_resume(int cpu);
+void net_shutdown(void);
 void net_prepare(void);
 void net_reconnect(void);
 uint64_t net_mmio_pde(uint64_t physical, uint64_t fallback);
@@ -52,9 +72,45 @@ static inline void net_log_record(const char *r, size_t n)
     (void)r;
     (void)n;
 }
-static inline void net_flush(uint32_t ms)
+static inline uint32_t net_flush(uint32_t ms)
 {
     (void)ms;
+    return 0;
+}
+static inline void net_init(void)
+{
+}
+static inline void net_show_status(void)
+{
+}
+static inline size_t net_info(net_info_t *out, size_t capacity)
+{
+    (void)out;
+    (void)capacity;
+    return 0;
+}
+static inline const char *net_driver_name(uint8_t driver)
+{
+    (void)driver;
+    return "none";
+}
+static inline void net_poll(int cpu)
+{
+    (void)cpu;
+}
+static inline void net_set_owner(int cpu)
+{
+    (void)cpu;
+}
+static inline void net_suspend(void)
+{
+}
+static inline void net_resume(int cpu)
+{
+    (void)cpu;
+}
+static inline void net_shutdown(void)
+{
 }
 static inline void net_prepare(void)
 {

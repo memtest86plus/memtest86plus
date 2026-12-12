@@ -46,6 +46,7 @@ void keyboard_init(void);
  * Characters are only returned for key presses, not key releases. A US
  * keyboard layout is assumed (because we can't easily do anything else).
  */
-char get_key(void);
+char get_key_service(void);
+char get_key_raw(void);
 
 #endif // KEYBOARD_H

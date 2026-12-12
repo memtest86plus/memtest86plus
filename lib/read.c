@@ -39,7 +39,7 @@ uintptr_t read_value(int row, int col, int field_width, int shift)
     bool tty_update = enable_tty;
     bool got_suffix = false;
     while (!done) {
-        char c = get_key();
+        char c = get_key_service();
 
         if (tty_update) {
             tty_send_region(row, col, row, col+10);

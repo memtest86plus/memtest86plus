@@ -1223,7 +1223,7 @@ void find_usb_keyboards(bool pause_if_none)
 
     if (usb_init_options & USB_DEBUG) {
         print_usb_info("Press any key to continue...");
-        while (get_key() == 0) {}
+        while (get_key_service() == 0) {}
     } else if (pause_if_none && num_usb_keyboards == 0) {
         for (int i = PAUSE_IF_NONE_TIME; i > 0; i--) {
             print_usb_info("No USB keyboards found. Continuing in %i second%c ", i, i == 1 ? ' ' : 's');

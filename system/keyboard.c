@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (C) 2020-2025 Martin Whitaker.
 
+#include "net/net.h"
+#include "smp.h"
 #include <stdint.h>
 
 #include "bootparams.h"
@@ -391,7 +393,13 @@ void keyboard_init(void)
     }
 }
 
-char get_key(void)
+char get_key_service(void)
+{
+    net_poll(smp_my_cpu_num());
+    return get_key_raw();
+}
+
+char get_key_raw(void)
 {
     if (enable_tty) {
         char c = tty_get_char(0);

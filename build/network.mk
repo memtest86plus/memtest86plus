@@ -20,9 +20,10 @@ ifneq ($(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)),)
   $(error Unavailable NET_DRIVERS: $(filter-out $(NET_AVAILABLE_DRIVERS),$(NET_DRIVERS)))
 endif
 NET_OBJS :=
+
 ifeq ($(NETWORK),1)
   NET_OBJS += system/net/pci.o system/net/registry.o system/net/memory.o system/net/core.o system/net/config.o system/net/dma.o system/net/mmio.o \
-              system/net/ethernet.o system/net/arp.o system/net/ipv4.o system/net/udp.o
+              system/net/ethernet.o system/net/arp.o system/net/ipv4.o system/net/udp.o system/net/netconsole.o
 endif
 INC_DIRS += -I. -I../../system/net
 CFLAGS += -include network_config.h
@@ -30,15 +31,35 @@ ifneq ($(filter aarch64 loongarch64,$(NET_ARCH)),)
   NET_CFLAGS += -mstrict-align
 endif
 
-.PHONY: network-config-force
-network_config.h: network-config-force ../network.mk ../gen-network-config.sh
+# Generate before Make caches prerequisite timestamps (including included .d
+# files). Recipe-only generation can miss driver switches in the same run.
+NET_CONFIG_RESULT := $(shell sh ../gen-network-config.sh $(NETWORK) "$(sort $(NET_DRIVERS))" "$(sort $(NET_DRIVERS_DIAGS))" "$(NET_RX)" && printf ok)
+ifneq ($(lastword $(NET_CONFIG_RESULT)),ok)
+  $(error Failed to generate networking configuration)
+endif
+# Coarse filesystem/older Make timestamp resolution must not hide a switch.
+NET_CONFIG_DEPS := network_config.h network_drivers.h
+NET_CONFIG_IMAGES := memtest_shared memtest_shared.bin memtest.debug mt86plus \
+                     esp.img memtest.iso grub-esp.img grub-memtest.iso
+ifneq ($(filter i586 x86_64,$(NET_ARCH)),)
+  NET_CONFIG_IMAGES += memtest.mbr floppy.img
+endif
+ifneq ($(filter changed,$(NET_CONFIG_RESULT)),)
+  NET_CONFIG_DEPS += network-config-changed
+endif
+.PHONY: network-config-changed
+network-config-changed:
+
+network_config.h: ../network.mk ../gen-network-config.sh
 	@sh ../gen-network-config.sh $(NETWORK) "$(sort $(NET_DRIVERS))" "$(sort $(NET_DRIVERS_DIAGS))" "$(NET_RX)"
+
+# The generator writes both files; serialize the second target so parallel
+# make cannot run two generators over the same .tmp files.
+network_drivers.h: network_config.h
+	@test -f $@
 
 -include $(NET_OBJS:.o=.d)
 
 system/net/%.o: ../../system/net/%.c network_config.h
 	@mkdir -p $(@D)
 	$(CC) -c $(CFLAGS) $(NET_CFLAGS) $(OPT_SMALL) $(INC_DIRS) -o $@ $< -MMD -MP -MT $@ -MF $(@:.o=.d)
-
-network_drivers.h: network_config.h
-	@test -f $@

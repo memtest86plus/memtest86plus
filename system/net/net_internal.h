@@ -13,7 +13,14 @@
 #define NET_PAYLOAD_MAX 512
 #define NET_FRAME_MAX 1518
 #define NET_SMALL_FRAME_MAX 64
-#define NET_QUEUE_RECORDS 16
+/* 32 data slots plus the reserved boundary slots; the queue was deliberately
+ * enlarged from 16 so a burst of diagnostics survives a slow service pass. */
+#define NET_QUEUE_RECORDS 36
+/* Slots kept for boundary/error records instead of periodic ticks: a link-up
+ * and link-down plus a loss and an error record can arrive together. */
+#define NET_QUEUE_RESERVED 4
+
+_Static_assert(NET_QUEUE_RESERVED < NET_QUEUE_RECORDS, "queue reserves slots");
 
 /* ARP retry and neighbour lifetimes. */
 #define NET_ARP_RETRY_MS 1000
@@ -29,13 +36,16 @@
 #define NET_LOSS_REPORT_MS 1000
 #define NET_CONSOLE_REDRAW_MS 10000
 
-/* Queue and console service budgets. */
+/* Queue and console service budgets.  The reserved slots keep room for
+ * boundary and error records; periodic ticks are dropped first. */
 #define NET_QUEUE_BUDGET 4
 #define NET_QUEUE_BUDGET_CATCHUP 16
 #define NET_CONSOLE_BUDGET 4
 #define NET_CONSOLE_BUDGET_CATCHUP 16
 #define NET_FLUSH_MAX_MS 1000
 #define NET_SUSPEND_HANDOFF_MS 100
+/* Bounded even if the timestamp source does not advance. */
+#define NET_SUSPEND_SPINS (NET_SUSPEND_HANDOFF_MS * 1000 / NET_POLL_INTERVAL_US)
 #define NET_IOMMU_DISABLE_MS 1000
 #define NET_POLL_INTERVAL_US 100
 _Static_assert(1000 % NET_POLL_INTERVAL_US == 0, "poll interval divides a millisecond");

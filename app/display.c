@@ -2,6 +2,7 @@
 // Copyright (C) 2020-2022 Martin Whitaker.
 // Copyright (C) 2004-2025 Sam Demeulemeester.
 
+#include "net/net.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -576,7 +577,7 @@ void restore_big_status(void)
 
 static void handle_input(void)
 {
-    char input_key = get_key();
+    char input_key = get_key_service();
 
     if (input_key == '\0') {
         return;
@@ -766,6 +767,8 @@ static void do_tick_numa(int my_cpu)
     test_context_t *ctx = test_context();
     int context = test_context_index();
 
+    net_poll(my_cpu);
+
     if (my_cpu == ctx->master_cpu_num) {
         // One tick per team: they add up to the dummy run's calibration.
         count_progress_tick();
@@ -823,6 +826,7 @@ void do_tick(int my_cpu)
     }
 
     if (master_cpu == my_cpu) {
+        net_poll(my_cpu);
         check_input();
         error_update();
     }

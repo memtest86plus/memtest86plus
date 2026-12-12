@@ -611,7 +611,7 @@ static void test_selection_menu(void)
         }
         tty_update = enable_tty;
 
-        switch (get_key()) {
+        switch (get_key_service()) {
           case '1':
             changed = set_all_tests(false);
             break;
@@ -675,7 +675,7 @@ static void address_range_menu(void)
         }
         tty_update = enable_tty;
 
-        switch (get_key()) {
+        switch (get_key_service()) {
           case '1': {
             display_input_message(POP_R+10, "Enter lower limit: ");
             uintptr_t page = read_value(POP_R+10, POP_LM+19, 15, -PAGE_SHIFT);
@@ -744,7 +744,7 @@ static void cpu_mode_menu(void)
     bool tty_update = enable_tty;
     bool exit_menu = false;
     while (!exit_menu) {
-        int ch = get_key();
+        int ch = get_key_service();
 
         if (tty_update) {
             tty_send_region(POP_REGION);
@@ -803,7 +803,7 @@ static void error_mode_menu(void)
     bool tty_update = enable_tty;
     bool exit_menu = false;
     while (!exit_menu) {
-        int ch = get_key();
+        int ch = get_key_service();
 
         if (tty_update) {
             tty_send_region(POP_REGION);
@@ -947,7 +947,7 @@ static void cpu_selection_menu(void)
     bool exit_menu = false;
     while (!exit_menu) {
         bool changed = false;
-        switch (get_key()) {
+        switch (get_key_service()) {
           case '1':
             changed = set_all_cpus(false, display_offset);
             break;
@@ -1022,7 +1022,7 @@ static void boot_options_menu(void)
 
         tty_update = enable_tty;
 
-        switch (get_key()) {
+        switch (get_key_service()) {
           case '1':
             enable_trace = !enable_trace;
             break;
@@ -1131,7 +1131,7 @@ void config_menu(bool initial)
 
         tty_update = enable_tty;
 
-        switch (get_key()) {
+        switch (get_key_service()) {
           case '1':
             test_selection_menu();
             break;
@@ -1213,7 +1213,7 @@ void initial_config(void)
         bool got_key = false;
         for (int i = 0; i < 3000 && !got_key; i++) {
             usleep(1000);
-            switch (get_key()) {
+            switch (get_key_service()) {
               case ESC:
                 clear_message_area();
                 display_notice("Rebooting...");
