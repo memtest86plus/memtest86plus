@@ -13,6 +13,7 @@
 #include "efi.h"
 
 #include "memsize.h"
+#include "screen.h"
 
 #include "string.h"
 
@@ -24,9 +25,6 @@
 
 #define MIN_H_RESOLUTION        640     // as required by our main display
 #define MIN_V_RESOLUTION        400
-
-#define MAX_NATIVE_H_RESOLUTION 1920    // size of our main display at its maximum scale
-#define MAX_NATIVE_V_RESOLUTION 1200
 
 //------------------------------------------------------------------------------
 // Private Variables
@@ -500,9 +498,9 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
                 // display to fill it, prefer the largest mode that isn't, and keep it only if there is none.
                 uint32_t rank = 0;
                 if (mode_num == mode->mode) {
-                    rank = (info->v_resolution <= MAX_NATIVE_V_RESOLUTION) ? UINT32_MAX : 1;
-                } else if (info->h_resolution <= MAX_NATIVE_H_RESOLUTION
-                        && info->v_resolution <= MAX_NATIVE_V_RESOLUTION) {
+                    rank = (info->v_resolution <= SCREEN_MAX_PIXEL_HEIGHT) ? UINT32_MAX : 1;
+                } else if (info->h_resolution <= SCREEN_MAX_PIXEL_WIDTH
+                        && info->v_resolution <= SCREEN_MAX_PIXEL_HEIGHT) {
                     rank = info->h_resolution * info->v_resolution;
                 }
                 if (is_32bpp && h_res_ok && v_res_ok && (rank > native_rank)) {

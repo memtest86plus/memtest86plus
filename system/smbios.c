@@ -15,8 +15,6 @@
 #include "spd.h"
 #include "smbios.h"
 
-#define LINE_DMI 23
-
 static const uint8_t *table_start = NULL;
 static uint32_t table_length = 0; // 16-bit in SMBIOS v2, 32-bit in SMBIOS v3.
 
@@ -305,9 +303,40 @@ static void override_cpu_model(void)
 }
 #endif
 
-// Snapshot the serial numbers and BIOS info before the memory tests overwrite the table.
+// Snapshot the board manufacturer and product name: baseboard (type 2), else system (type 1,
+// always present). The cast is fine: both strings are at the same offsets in the two structs.
+static void capture_board_info(void)
+{
+    struct system_info *ptr = dmi_baseboard_info != NULL ?
+                              (struct system_info *)dmi_baseboard_info : dmi_system_info;
+    if (ptr == NULL) {
+        return;
+    }
+
+    uint16_t struct_length = table_length - ((uint8_t *)&ptr->header - (uint8_t *)table_start);
+
+    const char *sys_man = get_tstruct_string(&ptr->header, struct_length, ptr->manufacturer);
+    const char *sys_sku = get_tstruct_string(&ptr->header, struct_length, ptr->productname);
+    if (sys_man == NULL || sys_sku == NULL || sys_man[0] == '\0' || sys_sku[0] == '\0') {
+        return;
+    }
+
+    size_t len1 = strlen(sys_man);
+    size_t len2 = strlen(sys_sku);
+    if (len1 > DMI_STRING_MAX - 1) len1 = DMI_STRING_MAX - 1;
+    if (len2 > DMI_STRING_MAX - 1) len2 = DMI_STRING_MAX - 1;
+    memcpy(dmi_board_manufacturer, sys_man, len1);
+    dmi_board_manufacturer[len1] = '\0';
+    memcpy(dmi_board_product, sys_sku, len2);
+    dmi_board_product[len2] = '\0';
+    dmi_board_info_valid = true;
+}
+
+// Snapshot the board, serial number and BIOS strings before the memory tests overwrite the table.
 static void capture_dmi_strings(void)
 {
+    capture_board_info();
+
     if (dmi_bios_info != NULL) {
         copy_dmi_string(dmi_bios_version, sizeof(dmi_bios_version),
                         &dmi_bios_info->header, dmi_bios_info->version);
@@ -439,52 +468,6 @@ void get_smbios_bios_info(const char **version, const char **date)
 {
     *version = dmi_bios_version[0] != '\0' ? dmi_bios_version : NULL;
     *date = dmi_bios_date[0] != '\0' ? dmi_bios_date : NULL;
-}
-
-void print_smbios_startup_info(void)
-{
-    // Use baseboard info (struct type 2) as primary source of information,
-    // and fall back to system info (struct type 1). Indeed, while the later
-    // may contain less useful information than the former, its presence is
-    // mandated by the successive revisions of the SMBIOS standard.
-    // NOTE: we can get away with this ugly cast because the offsets of
-    // .manufacturer and .productname are the same in system_info and baseboard_info.
-
-    struct system_info *ptr = dmi_baseboard_info != NULL ?
-                              (struct system_info *)dmi_baseboard_info : dmi_system_info;
-
-    if (ptr != NULL) {
-        char *sys_man, *sys_sku;
-
-        int sl1, sl2, dmicol;
-
-        uint16_t struct_length = table_length - ((uint8_t *)&ptr->header - (uint8_t *)table_start);
-
-        sys_man = get_tstruct_string(&ptr->header, struct_length, ptr->manufacturer);
-        if (sys_man != NULL) {
-            sl1 = strlen(sys_man);
-
-            sys_sku = get_tstruct_string(&ptr->header, struct_length, ptr->productname);
-            if (sys_sku != NULL) {
-                sl2 = strlen(sys_sku);
-
-                if (sl1 && sl2) {
-                    dmicol = 40 - ((sl1 + sl2) / 2);
-                    dmicol = prints(LINE_DMI, dmicol, sys_man);
-                    prints(LINE_DMI, dmicol + 1, sys_sku);
-
-                    // Cache copies for later use (memory tests overwrite SMBIOS data).
-                    int len1 = sl1 < DMI_STRING_MAX - 1 ? sl1 : DMI_STRING_MAX - 1;
-                    memcpy(dmi_board_manufacturer, sys_man, len1);
-                    dmi_board_manufacturer[len1] = '\0';
-                    int len2 = sl2 < DMI_STRING_MAX - 1 ? sl2 : DMI_STRING_MAX - 1;
-                    memcpy(dmi_board_product, sys_sku, len2);
-                    dmi_board_product[len2] = '\0';
-                    dmi_board_info_valid = true;
-                }
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------

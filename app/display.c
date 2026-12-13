@@ -60,6 +60,28 @@ static const char spin_state[NUM_SPIN_STATES] = { '|', '/', '-', '\\' };
 
 static const char cpu_mode_str[3][4] = { "PAR", "SEQ", "RR " };
 
+// Indexed by dark_mode.
+static const screen_palette_t palettes[2] = {
+    {
+        .background        = BLUE,
+        .foreground        = WHITE,
+        .title_background  = WHITE,
+        .title_foreground  = BLACK,
+        .footer_background = WHITE,
+        .footer_foreground = BLUE,
+        .popup_background  = BLACK
+    },
+    {
+        .background        = BLACK,
+        .foreground        = WHITE,
+        .title_background  = WHITE,
+        .title_foreground  = BLACK,
+        .footer_background = WHITE,
+        .footer_foreground = BLACK,
+        .popup_background  = WHITE
+    }
+};
+
 //------------------------------------------------------------------------------
 // Private Variables
 //------------------------------------------------------------------------------
@@ -82,7 +104,7 @@ static uint64_t next_spin_time = 0; // TSC time stamp
 static int prev_sec = -1;               // previous second
 static bool timed_update_done = false;  // update cycle status
 
-bool big_status_displayed = false;
+static bool big_status_displayed = false;
 
 static int scroll_lock_col = 48;
 static uint16_t popup_status_save_buffer[POP_STAT_W * POP_STAT_H];
@@ -107,35 +129,38 @@ int max_cpu_temp = TEMP_INVALID;
 
 display_mode_t display_mode = DISPLAY_MODE_NA;
 
-screen_palette_t palette = {BLUE, WHITE, WHITE, BLACK, WHITE, BLUE, BLACK};
+screen_palette_t palette;   // set by display_init()
 
 //------------------------------------------------------------------------------
 // Private Functions
 //------------------------------------------------------------------------------
 
-static void set_screen_palette(screen_palette_t *mt_palette)
+// The board manufacturer and product name, centred.
+static void display_dmi_mb(const char *vendor, const char *product)
 {
-    if (dark_mode) {
-        *mt_palette = (screen_palette_t){
-            .background        = BLACK,
-            .foreground        = WHITE,
-            .title_background  = WHITE,
-            .title_foreground  = BLACK,
-            .footer_background = WHITE,
-            .footer_foreground = BLACK,
-            .popup_background  = WHITE
-        };
-    } else {
-        *mt_palette = (screen_palette_t){
-            .background        = BLUE,
-            .foreground        = WHITE,
-            .title_background  = WHITE,
-            .title_foreground  = BLACK,
-            .footer_background = WHITE,
-            .footer_foreground = BLUE,
-            .popup_background  = BLACK
-        };
-    }
+    int col = SCREEN_WIDTH / 2 - (int)(strlen(vendor) + strlen(product)) / 2;
+    col = prints(ROW_DMI, col, vendor);
+    prints(ROW_DMI, col + 1, product);
+}
+
+// The right of the footer: version, hash and architecture. Also removes a footer message.
+static void display_footer_version(void)
+{
+    set_foreground_colour(palette.footer_foreground);
+    set_background_colour(palette.footer_background);
+    clear_screen_region(ROW_FOOTER, COL_FOOTER_MSG, ROW_FOOTER, SCREEN_WIDTH - 1);
+    prints(ROW_FOOTER, 64, MT_VERSION "." GIT_HASH);
+#if defined (__x86_64__)
+    prints(ROW_FOOTER, 74, ".x64");
+#elif defined (__i386__)
+    prints(ROW_FOOTER, 74, ".x32");
+#elif defined (__loongarch_lp64)
+    prints(ROW_FOOTER, 74, ".la64");
+#elif defined (__aarch64__)
+    prints(ROW_FOOTER, 74, ".arm64");
+#endif
+    set_foreground_colour(palette.foreground);
+    set_background_colour(palette.background);
 }
 
 //------------------------------------------------------------------------------
@@ -146,7 +171,7 @@ void display_init(void)
 {
     cursor_off();
 
-    set_screen_palette(&palette);
+    palette = palettes[dark_mode];
     set_background_colour(palette.background);
 
     clear_screen();
@@ -158,33 +183,33 @@ void display_init(void)
 
     set_foreground_colour(palette.title_foreground);
     set_background_colour(palette.title_background);
-    clear_screen_region(0, 0, 0, 27);
+    clear_screen_region(ROW_TITLE, 0, ROW_TITLE, COL_INFO_END);
 #ifdef DIMM_DIAG
-    prints(0, 0, " Memtest86+ v" MT_VERSION " DIAG");
+    prints(ROW_TITLE, 0, " Memtest86+ v" MT_VERSION " DIAG");
     set_foreground_colour(RED);
-    printc(0, 10, '+');
+    printc(ROW_TITLE, 10, '+');
 #else
-    prints(0, 0, "      Memtest86+ v" MT_VERSION);
+    prints(ROW_TITLE, 0, "      Memtest86+ v" MT_VERSION);
     set_foreground_colour(RED);
-    printc(0, 15, '+');
+    printc(ROW_TITLE, 15, '+');
 #endif
     set_foreground_colour(palette.foreground);
     set_background_colour(palette.background);
-    prints(1, 0, "CLK/Temp:   N/A             | Pass   %");
-    prints(2, 0, "L1 Cache:   N/A             | Test   %");
-    prints(3, 0, "L2 Cache:   N/A             | Test #");
-    prints(4, 0, "L3 Cache:   N/A             | Testing:");
-    prints(5, 0, "Memory  :   N/A             | Pattern:");
-//  prints(6, 0, "--------------------------------------------------------------------------------");
-    prints(7, 0, "CPU:                      SMP: N/A        | Time:           Status: Init.");
-    prints(8, 0, "Using:                                    | Pass:           Errors:");
-//  prints(9, 0, "--------------------------------------------------------------------------------");
+    prints(ROW_CPU_CLK,  0, "CLK/Temp:   N/A             | Pass   %");
+    prints(ROW_L1_CACHE, 0, "L1 Cache:   N/A             | Test   %");
+    prints(ROW_L2_CACHE, 0, "L2 Cache:   N/A             | Test #");
+    prints(ROW_L3_CACHE, 0, "L3 Cache:   N/A             | Testing:");
+    prints(ROW_MEMORY,   0, "Memory  :   N/A             | Pattern:");
+//  prints(6,            0, "--------------------------------------------------------------------------------");
+    prints(ROW_CPU,      0, "CPU:                      SMP: N/A        | Time:           Status: Init.");
+    prints(ROW_USING,    0, "Using:                                    | Pass:           Errors:");
+//  prints(9,            0, "--------------------------------------------------------------------------------");
 
     if (ecc_status.ecc_enabled) {
-        prints(8, 57, "Err:        ECC:");
+        prints(ROW_COUNTS, 57, "Err:        ECC:");
     }
 
-    for (int i = 0;i < 80; i++) {
+    for (int i = 0; i < SCREEN_WIDTH; i++) {
         print_char(6, i, 0xc4);
         print_char(9, i, 0xc4);
     }
@@ -208,19 +233,7 @@ void display_init(void)
     } else {
         prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Configuration  <Space> Scroll Lock");
     }
-    prints(ROW_FOOTER, 64, MT_VERSION "." GIT_HASH);
-#if defined (__x86_64__)
-    prints(ROW_FOOTER, 74, ".x64");
-#elif defined (__i386__)
-    prints(ROW_FOOTER, 74, ".x32");
-#elif defined (__loongarch_lp64)
-    prints(ROW_FOOTER, 74, ".la64");
-#elif defined (__aarch64__)
-    prints(ROW_FOOTER, 74, ".arm64");
-#endif
-
-    set_foreground_colour(palette.foreground);
-    set_background_colour(palette.background);
+    display_footer_version();
 
     if (cpu_model) {
         display_cpu_model(cpu_model);
@@ -338,7 +351,11 @@ void display_cpu_topology(void)
 
 void post_display_init(void)
 {
-    print_smbios_startup_info();
+    const char *vendor, *product;
+    get_smbios_board_info(&vendor, &product);
+    if (vendor != NULL) {
+        display_dmi_mb(vendor, product);
+    }
 
     if (print_spd_startup_info() == 0) {
         // No SPD data, fall back to SMBIOS Type 17 info.
@@ -375,15 +392,15 @@ void display_start_run(void)
         clear_message_area();
     }
 
-    clear_screen_region(7, 49, 7, 57);                      // run time
+    clear_screen_region(ROW_STATUS, 49, ROW_STATUS, 57);                    // run time
 
     if (ecc_status.ecc_enabled) {
-        clear_screen_region(8, 49, 8, 53);                  // pass number
-        clear_screen_region(8, 61, 8, 68);                  // error count
-        clear_screen_region(8, 74, 8, SCREEN_WIDTH - 1);    // ecc error count
+        clear_screen_region(ROW_COUNTS, 49, ROW_COUNTS, 53);                // pass number
+        clear_screen_region(ROW_COUNTS, 61, ROW_COUNTS, 68);                // error count
+        clear_screen_region(ROW_COUNTS, 74, ROW_COUNTS, SCREEN_WIDTH - 1);  // ecc error count
     } else {
-        clear_screen_region(8, 49, 8, 59);                  // pass number
-        clear_screen_region(8, 68, 8, SCREEN_WIDTH - 1);    // error count
+        clear_screen_region(ROW_COUNTS, 49, ROW_COUNTS, 59);                // pass number
+        clear_screen_region(ROW_COUNTS, 68, ROW_COUNTS, SCREEN_WIDTH - 1);  // error count
     }
 
     display_pass_count(0);
@@ -404,7 +421,7 @@ void display_start_run(void)
 
 void display_start_pass(void)
 {
-    clear_screen_region(1, 39, 1, SCREEN_WIDTH - 1);    // progress bar
+    clear_screen_region(ROW_PASS, COL_TEST, ROW_PASS, SCREEN_WIDTH - 1);    // progress bar
     display_pass_percentage(0);
     pass_bar_length = 0;
     pass_ticks = 0;
@@ -412,23 +429,15 @@ void display_start_pass(void)
 
 void display_start_test(void)
 {
-    clear_screen_region(2, 39, 3, SCREEN_WIDTH - 1);    // progress bar, test details
-    clear_screen_region(4, 39, 4, SCREEN_WIDTH - 7);    // Avoid erasing paging/NUMA mode
-    clear_screen_region(5, 39, 5, SCREEN_WIDTH - 1);
-    clear_screen_region(3, 36, 3, 37);                  // test number
+    clear_screen_region(ROW_TEST, COL_TEST, ROW_TEST_NAME, SCREEN_WIDTH - 1);   // progress bar, test details
+    clear_screen_region(ROW_TESTING, COL_TEST, ROW_TESTING, COL_TESTING_END);   // Avoid erasing paging/NUMA mode
+    clear_screen_region(ROW_PATTERN, COL_TEST, ROW_PATTERN, SCREEN_WIDTH - 1);
+    clear_screen_region(ROW_TEST_NAME, 36, ROW_TEST_NAME, 37);                  // test number
     display_test_percentage(0);
     display_test_number(test_num);
     display_test_description(test_list[test_num].description);
     test_bar_length = 0;
     test_ticks = 0;
-
-#if 0
-    uint64_t current_time = get_tsc();
-    int secs = (current_time - run_start_time) / (1000 * (uint64_t)clks_per_msec);
-    int mins  = secs / 60; secs %= 60;
-    int hours = mins / 60; mins %= 60;
-    do_trace(0, "T %i: %i:%02i:%02i", test_num, hours, mins, secs);
-#endif
 }
 
 static int progress_pct(int ticks, int total)
@@ -490,9 +499,8 @@ void display_test_addresses_numa(void)
     if (!spin_trylock(ui_mutex)) {
         return;
     }
-    int print_end = printf(4, 39, "%i/%i jobs [%kB/%kB]", (uintptr_t)numa_active_jobs(),
-                           (uintptr_t)jobs, tested << 2, num_pages_to_test << 2);
-    clear_screen_region(4, print_end, 4, SCREEN_WIDTH - 7);
+    display_test_stage_description("%i/%i jobs [%kB/%kB]", (uintptr_t)numa_active_jobs(), (uintptr_t)jobs,
+                                   tested << 2, num_pages_to_test << 2);
     spin_unlock(ui_mutex);
 }
 
@@ -522,9 +530,7 @@ void display_temperature(void)
             max_cpu_temp = actual_cpu_temp;
         }
 
-        int offset = TEMP_LEN(actual_cpu_temp) + TEMP_LEN(max_cpu_temp) + 1;
-
-        display_cpu_temperature(actual_cpu_temp, max_cpu_temp, offset);
+        display_cpu_temperature(actual_cpu_temp, max_cpu_temp);
     }
 
     if (enable_temp_ram) {
@@ -664,7 +670,7 @@ static void next_theme(void)
     dark_mode = !dark_mode;
 
     screen_palette_t old = palette;
-    set_screen_palette(&palette);
+    palette = palettes[dark_mode];
     for (int row = 0; row < SCREEN_HEIGHT; row++) {
         for (int col = 0; col < SCREEN_WIDTH; col++) {
             vga_char_t cell = shadow_buffer[row][col];
@@ -723,7 +729,7 @@ static void handle_input(void)
         next_theme();
         break;
       case ' ':
-        set_scroll_lock(!scroll_lock);
+        toggle_scroll_lock();
         break;
       case '\n':
         scroll_wait = false;
@@ -760,7 +766,9 @@ void scroll(void)
         // Only the master CPU may poll the keyboard, so the scroll-lock
         // single-step wait is only available to it (to context 0's master in NUMA).
         if (test_is_primary_context_master(smp_my_cpu_num())) {
-            if (scroll_lock) {
+            // The message takes the place of the version while waiting.
+            bool single_step = scroll_lock;
+            if (single_step) {
                 display_footer_message("<Enter> Single step     ");
             }
             scroll_wait = true;
@@ -769,7 +777,9 @@ void scroll(void)
             } while (scroll_wait && scroll_lock);
 
             scroll_wait = false;
-            clear_footer_message();
+            if (single_step) {
+                display_footer_version();
+            }
         }
         scroll_screen_region(ROW_SCROLL_T, 0, ROW_SCROLL_B, SCREEN_WIDTH - 1);
     }
@@ -852,7 +862,7 @@ static void ui_errors_and_hw(void)
     timed_update_done = true;
 }
 
-// The once-per-second updates of the NUMA UI owner and of the bit-fade delay on CPU 0.
+// The run time, spinner and once-per-second updates: the master, the NUMA UI owner, the bit-fade delay.
 void update_timed_ui(void)
 {
     int act_sec = 0;
@@ -942,7 +952,6 @@ void do_tick(int my_cpu)
         return;
     }
 
-    int act_sec = 0;
     bool use_spin_wait = (power_save < POWER_SAVE_HIGH);
     if (use_spin_wait) {
         barrier_spin_wait(run_barrier);
@@ -966,72 +975,7 @@ void do_tick(int my_cpu)
     }
 
     display_progress_tick();
-
-    bool update_spinner = true;
-    if (clks_per_msec > 0) {
-        uint64_t current_time = get_tsc();
-
-        int secs  = (current_time - run_start_time) / (1000 * (uint64_t)clks_per_msec);
-        int mins  = secs / 60; secs %= 60; act_sec = secs;
-        int hours = mins / 60; mins %= 60;
-        display_run_time(hours, mins, secs);
-
-        if (current_time >= next_spin_time) {
-            next_spin_time = current_time + SPINNER_PERIOD * clks_per_msec;
-        } else {
-            update_spinner = false;
-        }
-    }
-
-    /* ---------------
-     * Timed functions
-     * --------------- */
-
-    // update spinner every SPINNER_PERIOD ms
-    if (update_spinner) {
-        spin_idx = (spin_idx + 1) % NUM_SPIN_STATES;
-        display_spinner(spin_state[spin_idx]);
-    }
-
-    // This only tick one time per second
-    if (!timed_update_done) {
-
-        // A corrupted stack canary means a CPU overran its stack slot and may
-        // have corrupted the thread-local barrier flags below it (see boot.h).
-        static int last_overflow_cpu = -1;
-        int overflow_cpu = stack_canary_check();
-        if (overflow_cpu >= 0 && overflow_cpu != last_overflow_cpu) {
-            last_overflow_cpu = overflow_cpu;
-            do_trace(overflow_cpu, "CPU stack overflow detected - test results are unreliable");
-        }
-
-        // Display FAIL banner if (new) errors detected
-        if (err_banner_redraw && !big_status_displayed && error_count > 1) {
-            display_big_status(false);
-        }
-        result_page_refresh();
-
-        // Check ECC Errors
-        memctrl_poll_ecc();
-
-        // Update temperature
-        display_temperature();
-
-        // Update TTY one time every TTY_UPDATE_PERIOD second(s)
-        if (enable_tty) {
-
-            if (act_sec % tty_update_period == 0) {
-                tty_partial_redraw();
-            }
-        }
-
-        timed_update_done = true;
-    }
-
-    if (act_sec != prev_sec) {
-        prev_sec = act_sec;
-        timed_update_done = false;
-    }
+    update_timed_ui();
 }
 
 VARARGS_NO_FP

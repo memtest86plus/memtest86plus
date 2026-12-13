@@ -255,12 +255,6 @@ void get_smbios_serial_info(const char **system_serial, const char **baseboard_s
 void get_smbios_bios_info(const char **version, const char **date);
 
 /**
- * Print DMI
- */
-
-void print_smbios_startup_info(void);
-
-/**
  * Print per-module memory info from DMI Type 17 structs, as a fallback
  * when SPD decoding found no module. Prints nothing if no populated
  * Type 17 struct exists.

@@ -14,11 +14,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "font.h"
+
 /**
  * Screen size definitions. The screen size cannot be changed.
  */
 #define SCREEN_WIDTH    80
 #define SCREEN_HEIGHT   25
+
+/**
+ * The largest scale of the display in native graphics mode (twice the factor)
+ * and the size of the display in pixels at that scale.
+ */
+#define SCREEN_MAX_SCALE_X2     6
+#define SCREEN_MAX_PIXEL_WIDTH  (SCREEN_WIDTH  * FONT_WIDTH  * SCREEN_MAX_SCALE_X2 / 2)
+#define SCREEN_MAX_PIXEL_HEIGHT (SCREEN_HEIGHT * FONT_HEIGHT * SCREEN_MAX_SCALE_X2 / 2)
 
 typedef union {
     struct {
@@ -58,19 +68,6 @@ typedef enum {
     YELLOW      = 6,
     WHITE       = 7
 } screen_colour_t;
-
-/**
- * Colour Palette definition
- */
-typedef struct {
-    screen_colour_t background;
-    screen_colour_t foreground;
-    screen_colour_t title_background;
-    screen_colour_t title_foreground;
-    screen_colour_t footer_background;
-    screen_colour_t footer_foreground;
-    screen_colour_t popup_background;
-} screen_palette_t;
 
 /**
  * BIOS/UEFI(GOP) agnostic framebuffer copy
