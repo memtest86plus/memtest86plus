@@ -11,6 +11,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "spd.h"
+
 #include "dtscan.h"
 #include "fdt.h"
 #include "opal.h"
@@ -22,6 +24,7 @@
 //------------------------------------------------------------------------------
 
 #define MAX_CORE_SENSORS    64
+#define MAX_MEMORY_SENSORS  64
 
 // The tree depth of the sensor nodes.
 
@@ -40,6 +43,16 @@ float cpu_temp_offset = 0;
 static uint32_t core_sensor[MAX_CORE_SENSORS];
 
 static int      num_core_sensors = 0;
+
+static uint32_t memory_sensor[MAX_MEMORY_SENSORS];
+
+static int      num_memory_sensors = 0;
+
+// The sensor for each memory module, in the order the modules are listed.
+
+static uint32_t module_sensor[MAX_SPD_SLOT];
+
+static int      num_module_sensors = 0;
 
 //------------------------------------------------------------------------------
 // Private Functions
@@ -69,7 +82,9 @@ static bool str_starts_with(const char *s, const char *prefix)
 
 void temp_scan_device_tree(const void *fdt)
 {
-    num_core_sensors = 0;
+    num_core_sensors   = 0;
+    num_memory_sensors = 0;
+    num_module_sensors = 0;
 
     if (!fdt_is_valid(fdt)) {
         return;
@@ -82,6 +97,7 @@ void temp_scan_device_tree(const void *fdt)
     // the sensor nodes, and what we know about the current sensor node.
     bool on_path[DEPTH_SENSOR] = { false, false, false };
     bool is_core_temp = false;
+    bool is_mem_temp  = false;
     bool has_handle   = false;
     uint32_t handle   = 0;
 
@@ -98,11 +114,12 @@ void temp_scan_device_tree(const void *fdt)
                 on_path[2] = on_path[1] && str_equal(walk.name, "sensors");
             } else if (depth == DEPTH_SENSOR) {
                 is_core_temp = on_path[2] && str_starts_with(walk.name, "core-temp@");
+                is_mem_temp  = on_path[2] && str_starts_with(walk.name, "mem-temp@");
                 has_handle   = false;
             }
             break;
           case FDT_ITEM_PROPERTY:
-            if (depth == DEPTH_SENSOR && is_core_temp && str_equal(walk.name, "sensor-data") && walk.size == 4) {
+            if (depth == DEPTH_SENSOR && (is_core_temp || is_mem_temp) && str_equal(walk.name, "sensor-data") && walk.size == 4) {
                 handle     = fdt_read32(walk.data);
                 has_handle = true;
             }
@@ -111,8 +128,12 @@ void temp_scan_device_tree(const void *fdt)
             if (depth == DEPTH_SENSOR && is_core_temp && has_handle && num_core_sensors < MAX_CORE_SENSORS) {
                 core_sensor[num_core_sensors++] = handle;
             }
+            if (depth == DEPTH_SENSOR && is_mem_temp && has_handle && num_memory_sensors < MAX_MEMORY_SENSORS) {
+                memory_sensor[num_memory_sensors++] = handle;
+            }
             if (depth == DEPTH_SENSOR) {
                 is_core_temp = false;
+                is_mem_temp  = false;
             }
             depth--;
             if (depth < 0) {
@@ -148,7 +169,42 @@ int get_cpu_temp(void)
     return valid ? max_temp : TEMP_INVALID;
 }
 
-int get_ram_temp(uint8_t slot __attribute__((unused)))
+bool temp_match_memory_sensors(int num_modules)
 {
-    return TEMP_INVALID;
+    num_module_sensors = 0;
+
+    if (num_modules < 1 || num_modules > MAX_SPD_SLOT) {
+        return false;
+    }
+    // The firmware lists the sensors in the order of the positions they
+    // are for. Those for empty positions read as zero.
+    int num_found = 0;
+    for (int i = 0; i < num_memory_sensors; i++) {
+        uint32_t temp;
+        if (opal_sensor_read(memory_sensor[i], &temp) && temp > 0 && temp < 200) {
+            if (num_found < num_modules) {
+                module_sensor[num_found] = memory_sensor[i];
+            }
+            num_found++;
+        }
+    }
+    if (num_found != num_modules) {
+        return false;
+    }
+    num_module_sensors = num_modules;
+    return true;
+}
+
+int get_ram_temp(uint8_t slot)
+{
+    if (slot >= MAX_SPD_SLOT || !ram_slot_info[slot].isPopulated) {
+        return TEMP_INVALID;
+    }
+    // The modules were numbered in order when they were listed.
+    int module = ram_slot_info[slot].display_idx;
+    uint32_t temp;
+    if (module >= num_module_sensors || !opal_sensor_read(module_sensor[module], &temp) || temp == 0 || temp >= 200) {
+        return TEMP_INVALID;
+    }
+    return temp;
 }
