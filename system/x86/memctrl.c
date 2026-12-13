@@ -157,7 +157,7 @@ static decode_state_t decode_check(void)
     // Platform layout first, then swapped channels, then the other AMD/Intel rule.
     // Then again with any_dimm: boards with one DIMM per channel vary.
     slot_layout_t other = amd ? LAYOUT_DIMM_MAJOR : LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF;
-    if (!amd && intel_mad.layout == INTEL_MAD_ARL) {
+    if (!amd && intel_mad.layout >= INTEL_MAD_ARL) {
         other = 0;
     }
     for (int try = 0; try < 8; try++) {
@@ -289,10 +289,13 @@ void memctrl_decode_init(void)
     if (amd_df.umc0_b) {
         slot_layout |= LAYOUT_CH_SWAP;
     }
-    // Two Intel MCs: an MC per board channel on ADL / RPL, halves of DIMMs on ARL.
+    // Two Intel MCs: an MC per board channel on ADL / RPL, halves of DIMMs on ARL / NVL.
     // ARL: MC channel 0 is the A sockets, at the second pair of SPD addresses.
     if (intel_mad.valid && intel_mad.layout >= INTEL_MAD_ADL) {
-        slot_layout = (intel_mad.layout == INTEL_MAD_ARL) ? LAYOUT_MC_HALF | LAYOUT_CH_SWAP : LAYOUT_MC_CHANNEL;
+        slot_layout = (intel_mad.layout == INTEL_MAD_ADL) ? LAYOUT_MC_CHANNEL : LAYOUT_MC_HALF;
+        if (intel_mad.layout == INTEL_MAD_ARL) {
+            slot_layout |= LAYOUT_CH_SWAP;
+        }
     }
 
 #ifdef DIMM_DIAG
@@ -405,7 +408,8 @@ static void diag_status_page(int row)
                (uintptr_t)amd_df.rev_reg, (int)amd_df.client, (int)amd_df.ddr5);
     } else if (intel_mad.valid || intel_mad.tom != 0) {
         static const char * const mad_layout[] = { "SKL-CML", "RKL", "ADL-RPL (two MCs)",
-                                                   "ARL-S (two MCs, a DIMM half each)" };
+                                                   "ARL-S (two MCs, a DIMM half each)",
+                                                   "NVL-S (two MCs, a DIMM half each)" };
         printf(row++, 0, "Path: Intel MAD, %s layout%s", mad_layout[intel_mad.layout],
                intel_mad.valid ? "" : ", snapshot REFUSED (type or MC hash)");
     } else {
@@ -425,8 +429,8 @@ static void diag_status_page(int row)
         slot_layout_t other = two_mc ? LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF : LAYOUT_DIMM_MAJOR;
         int col = prints(row, 0, "Layout fit:");
         for (int try = 0; try < 8; try++) {
-            // ARL: the other use of the two MCs is not tried (the MC is not decoded there).
-            if (two_mc && intel_mad.layout == INTEL_MAD_ARL && (try & 0x2)) {
+            // ARL, NVL: the other use of the two MCs is not tried (the MC is not decoded there).
+            if (two_mc && intel_mad.layout >= INTEL_MAD_ARL && (try & 0x2)) {
                 continue;
             }
             decode_state_t state = check_view(diag_default_layout ^ (try & 0x1) ^ ((try & 0x2) ? other : 0), try >= 4);

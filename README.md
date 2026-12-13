@@ -555,8 +555,9 @@ of the modules. This is currently the case on:
 
   * Intel 6th to 14th generation Core desktop processors, with DDR3, DDR4 or
     DDR5 modules
-  * Intel Core Ultra 200S desktop processors (Arrow Lake), with DDR5 modules;
-    with two modules in a memory channel, errors are narrowed to that pair
+  * Intel Core Ultra 200S (ARL-S) & 400S (NVL-S) desktop processors, with
+    DDR5 modules; with two modules in a memory channel, errors are narrowed
+    to that pair
   * AMD Ryzen processors on AM4 and AM5 motherboards (Zen to Zen 5, except
     the Ryzen 3 8300G and Ryzen 5 8500G), with up to two modules per channel
 
