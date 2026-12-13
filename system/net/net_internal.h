@@ -14,6 +14,9 @@
 /* Largest generated frame is 298 bytes (14 + 20 + 8 + 256). */
 #define NET_FRAME_MAX 512
 #define NET_SMALL_FRAME_MAX 64
+/* Fatal diagnostic rows shared by the core and PCI quarantine paths; the
+ * on-screen network status rows start later (see core.c). */
+#define NET_STATUS_INTX_ROW 5
 /* 32 data slots plus the reserved boundary slots; the queue was deliberately
  * enlarged from 16 so a burst of diagnostics survives a slow service pass. */
 #define NET_QUEUE_RECORDS 36
@@ -55,6 +58,8 @@ _Static_assert(NET_QUEUE_RESERVED < NET_QUEUE_RECORDS, "queue reserves slots");
 /* The link-event critical section is a handful of stores; bound the retry. */
 #define NET_LINK_LOCK_SPINS 100000
 #define NET_IOMMU_DISABLE_MS 1000
+/* Bound the disable poll even if the timestamp source does not advance. */
+#define NET_IOMMU_DISABLE_SPINS 100000
 #define NET_POLL_INTERVAL_US 100
 _Static_assert(1000 % NET_POLL_INTERVAL_US == 0, "poll interval divides a millisecond");
 
@@ -72,6 +77,45 @@ typedef enum {
 } net_driver_t;
 
 typedef enum { NET_UNUSED, NET_PREPARED, NET_RUNNING, NET_FAILED, NET_QUARANTINED } net_state_t;
+
+typedef enum {
+    NET_SKIP_NONE,
+    NET_SKIP_BUDGET,
+    NET_SKIP_ARENA,
+    NET_SKIP_PREPARE,
+    NET_SKIP_START,
+    NET_SKIP_GUARD,
+} net_skip_t;
+
+_Static_assert(NET_SKIP_GUARD == 5, "net_info_t.skip values follow net_skip_t");
+
+/* Sub-reason for NET_SKIP_PREPARE: a rejected target reports skip=3,N on
+ * both the ev=net record and the on-screen status row. */
+typedef enum {
+    NET_PREPARE_NONE,       /* 0 */
+    NET_PREPARE_SELECT,     /* 1 selector resolved to no supported controller */
+    NET_PREPARE_COMMAND,    /* 2 command register not quiescent */
+    NET_PREPARE_CAPS,       /* 3 capability chain, PM or MSI/MSI-X rejected */
+    NET_PREPARE_CAP_CLEAR,  /* 4 required capability control bits did not clear */
+    NET_PREPARE_BAR,        /* 5 BAR sizing or overlap */
+    NET_PREPARE_BRIDGE,     /* 6 enclosing bridge does not forward */
+    NET_PREPARE_IMAGE,      /* 7 aperture overlaps the loaded image */
+    NET_PREPARE_MEMORY,     /* 8 memory-map exclusion failed */
+    NET_PREPARE_IOMMU,      /* 9 IOMMU reservation or disable rollback */
+} net_prepare_reason_t;
+
+_Static_assert(NET_PREPARE_CAP_CLEAR == 4, "prepare sub-reasons follow validation order");
+_Static_assert(NET_PREPARE_IOMMU == 9, "skip=3,N sub-reasons are documented in doc/networking.md");
+
+/* Sub-reason for NET_SKIP_START. */
+typedef enum {
+    NET_START_NONE,
+    NET_START_DRIVER,   /* driver open/start returned failure */
+    NET_START_POOL,     /* compatibility iobuf pool allocation failed */
+    NET_START_MAC,      /* driver did not publish a valid unicast MAC */
+} net_start_reason_t;
+
+_Static_assert(NET_START_MAC == 3, "net_info_t.start values follow net_start_reason_t");
 
 typedef struct {
     uint8_t bus, device, function;

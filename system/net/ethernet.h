@@ -8,8 +8,8 @@
 
 extern const uint8_t net_broadcast[MAC_ADDR_LEN];
 
-void net_ethernet_header(net_interface_t *interface, net_packet_t *packet, const uint8_t mac[MAC_ADDR_LEN], uint16_t type);
-bool net_ethernet_send(net_interface_t *interface, net_packet_t *packet);
+void net_ethernet_header(net_interface_t *interface, uint8_t *frame, const uint8_t mac[MAC_ADDR_LEN], uint16_t type);
+bool net_ethernet_send(net_interface_t *interface, uint8_t *frame, size_t length);
 #if CONFIG_NET_RX
 void net_ethernet_receive(net_interface_t *interface, const uint8_t *frame, size_t length);
 #endif

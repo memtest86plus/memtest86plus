@@ -83,15 +83,17 @@ typedef struct {
     net_pci_cap_t caps[NET_PCI_STORED_CAPS];
 } net_pci_resources_t;
 
-/* Runtime resources plus the original BAR values needed only to restore the
- * controller after preparation or a failed claim. */
+/* Runtime resources plus the original BAR values and failure reason needed
+ * only while preparing or releasing a controller. */
 typedef struct {
     net_pci_resources_t resources;
     uint32_t original_bar[NET_PCI_BAR_COUNT];
+    uint8_t reason; /* net_prepare_reason_t, why validation stopped */
 } net_pci_prepare_t;
 
 bool net_pci_prepare(const net_controller_t *controller, net_pci_prepare_t *resources);
-void net_pci_restore(const net_pci_prepare_t *resources);
+void net_pci_release(const net_pci_prepare_t *resources);
+void net_pci_disable(const net_identity_t *id);
 void net_prepare(void);
 
 size_t net_pci_discover(net_controller_t *controllers, size_t capacity);

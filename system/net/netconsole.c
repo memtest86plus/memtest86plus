@@ -42,9 +42,10 @@ static bool queue_consistent(const net_queue_t *q)
     return head - tail <= NET_QUEUE_RECORDS;
 }
 
-/* Periodic progress records may be dropped first. The bounded scan accepts
- * the marker anywhere in the record, so boundary records containing it are
- * intentionally treated as ticks too. */
+/* Periodic progress records are the first thing to sacrifice when the
+ * queue is nearly full; boundary and error records must keep their slots.
+ * Match the complete " ev=tick" field within the supplied length, so records
+ * are not required to be terminated but similarly named fields do not match. */
 static bool is_progress_tick(const char *record, size_t length)
 {
     static const char marker[] = " ev=tick";
@@ -54,7 +55,14 @@ static bool is_progress_tick(const char *record, size_t length)
         return false;
     }
     for (size_t i = 0; i + marker_length <= length; i++) {
-        if (!memcmp(record + i, marker, marker_length)) {
+        if (memcmp(record + i, marker, marker_length)) {
+            continue;
+        }
+        if (i + marker_length == length) {
+            return true;
+        }
+        char next = record[i + marker_length];
+        if (next == ' ' || next == '\t' || next == '\r' || next == '\n') {
             return true;
         }
     }
@@ -104,8 +112,8 @@ static void note_lost(net_interface_t *n, const char *record, size_t length)
     }
     bool locked = loss_lock(n);
     uint32_t lost = __atomic_load_n(&n->records_lost, __ATOMIC_RELAXED);
-    while (lost != UINT32_MAX &&
-           !__atomic_compare_exchange_n(&n->records_lost, &lost, lost + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    while (lost != UINT32_MAX && !__atomic_compare_exchange_n(&n->records_lost, &lost, lost + 1, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+        // Do nothing.
     }
     if (have_ts && locked) {
         __atomic_store_n(&n->loss_ts_ds, ts_ds, __ATOMIC_RELAXED);
@@ -126,7 +134,7 @@ void net_queue_record(net_interface_t *n, const char *record, size_t length)
         return;
     }
     bool tick = is_progress_tick(record, length);
-    if (n->state != NET_RUNNING) {
+    if (net_interface_state(n) != NET_RUNNING || n->stopping) {
         /* The target will never drain; boundary and error records still
          * count, but periodic ticks would only inflate the loss count. */
         if (!tick) {
@@ -136,7 +144,7 @@ void net_queue_record(net_interface_t *n, const char *record, size_t length)
     }
     /* Progress ticks are worthless while the link is down: they would only
      * delay the boundary records queued after it comes back. */
-    if (!n->link_up && tick) {
+    if (!net_interface_link_up(n) && tick) {
         return;
     }
     net_queue_t *q = queue(n);
@@ -144,7 +152,7 @@ void net_queue_record(net_interface_t *n, const char *record, size_t length)
         note_lost(n, record, length);
         return;
     }
-    if (q->corrupt) {
+    if (__atomic_load_n(&q->corrupt, __ATOMIC_RELAXED)) {
         if (!tick) {
             note_lost(n, record, length);
         }
@@ -239,7 +247,7 @@ static void loss_record(net_interface_t *n, uint32_t lost, uint64_t now)
     if (locked) {
         loss_unlock(n);
     }
-    char *record = (char *)frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET;
+    char *record = (char *)frame->packet + NET_UDP_PAYLOAD_OFFSET;
     memcpy(record, LOSS_PREFIX, sizeof(LOSS_PREFIX) - 1);
     size_t length = sizeof(LOSS_PREFIX) - 1;
     if (ts_valid) {
@@ -285,8 +293,8 @@ void net_queue_service(net_interface_t *n, uint64_t now)
     bool healthy = true;
     if (!queue_consistent(q)) {
         healthy = false;
-        if (!q->corrupt) {
-            q->corrupt = true;
+        if (!__atomic_load_n(&q->corrupt, __ATOMIC_RELAXED)) {
+            __atomic_store_n(&q->corrupt, true, __ATOMIC_RELAXED);
             note_lost(n, NULL, 0);
         }
     }
@@ -305,8 +313,9 @@ void net_queue_service(net_interface_t *n, uint64_t now)
     if (!depth) {
         return;
     }
-    /* Catch up faster after a stall, but keep the work per call bounded. */
-    unsigned budget = depth > NET_QUEUE_BUDGET_CATCHUP ? NET_QUEUE_BUDGET_CATCHUP : NET_QUEUE_BUDGET;
+    /* Catch up faster once the backlog exceeds the normal per-call budget,
+     * but keep the work per call bounded. */
+    unsigned budget = depth > NET_QUEUE_BUDGET ? NET_QUEUE_BUDGET_CATCHUP : NET_QUEUE_BUDGET;
     for (unsigned batch = 0; batch < budget; batch++) {
         const char *record;
         size_t length;

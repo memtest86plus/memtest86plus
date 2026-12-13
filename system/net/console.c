@@ -25,6 +25,9 @@ static void rearm_rows(net_interface_t *n, int first_row, int last_row)
 
 void net_console_dirty(net_interface_t *n, int first_row, int first_col, int last_row, int last_col)
 {
+    if (!n) {
+        return;
+    }
     if (first_row < 0) {
         first_row = 0;
     }
@@ -62,7 +65,7 @@ static bool send_span(net_interface_t *n, int row, int first, int last, int *res
     int next;
     /* Encode before beginning the frame so an invalid or empty span cannot
      * resolve ARP or update counters through net_udp_frame_begin(). */
-    size_t length = terminal_encode_span((char *)frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET,
+    size_t length = terminal_encode_span((char *)frame->packet + NET_UDP_PAYLOAD_OFFSET,
                                          NET_PAYLOAD_MAX, row, first, last, &next);
     if (!length) {
         /* Invalid or empty span: clear it instead of retrying forever. */
@@ -81,6 +84,16 @@ static bool send_span(net_interface_t *n, int row, int first, int last, int *res
         return false;
     }
     return true;
+}
+
+bool net_console_pending(net_interface_t *n)
+{
+    for (unsigned row = 0; row < NET_DIRTY_ROWS; row++) {
+        if (__atomic_load_n(&n->dirty[row], __ATOMIC_RELAXED)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void net_console_service(net_interface_t *n, uint64_t now)

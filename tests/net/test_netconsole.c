@@ -24,7 +24,7 @@ bool net_udp_frame_begin(net_interface_t *n, net_udp_frame_t *frame)
 }
 bool net_udp_frame_send(net_interface_t *n, net_udp_frame_t *frame, size_t length)
 {
-    return net_udp_send(n, frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET, length);
+    return net_udp_send(n, frame->packet + NET_UDP_PAYLOAD_OFFSET, length);
 }
 bool net_udp_send(net_interface_t *n, const void *data, size_t length)
 {

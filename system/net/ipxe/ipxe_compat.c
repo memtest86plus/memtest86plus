@@ -390,7 +390,7 @@ void ipxe_compat_link_changed(struct net_device *netdev, bool up)
         /* A link drop may move the peer; resolve again once it is back.
          * A configured static neighbour is authoritative and survives the
          * flap. */
-        iface->neighbor_valid = false;
+        __atomic_store_n(&iface->neighbor_valid, false, __ATOMIC_RELAXED);
     }
     net_link_event_changed(iface, up);
 }

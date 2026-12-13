@@ -7,5 +7,6 @@
 
 void net_console_dirty(net_interface_t *interface, int first_row, int first_col, int last_row, int last_col);
 void net_console_service(net_interface_t *interface, uint64_t now);
+bool net_console_pending(net_interface_t *interface);
 
 #endif

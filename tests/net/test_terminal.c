@@ -24,7 +24,7 @@ bool net_udp_frame_begin(net_interface_t *n, net_udp_frame_t *frame)
 bool net_udp_frame_send(net_interface_t *n, net_udp_frame_t *frame, size_t length)
 {
     (void)n;
-    const char *s = (const char *)frame->packet.bytes + NET_UDP_PAYLOAD_OFFSET;
+    const char *s = (const char *)frame->packet + NET_UDP_PAYLOAD_OFFSET;
     assert(length <= NET_PAYLOAD_MAX && s[0] == '\x1b' && s[1] == '[');
     assert(s[length - 1] != '\x1b');
     /* Decode the ANSI row from the leading "\x1b[<row>;<col>H". */

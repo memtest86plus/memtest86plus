@@ -9,6 +9,7 @@
 #include <string.h>
 static uint64_t now;
 static net_packet_t sent;
+static size_t sent_length;
 static unsigned sends;
 static bool tx_fail, tx_busy_fail;
 
@@ -37,8 +38,8 @@ bool net_driver_transmit(net_interface_t *n, const void *frame, size_t length)
         }
         return false;
     }
-    memcpy(sent.bytes, frame, length);
-    sent.length = length;
+    memcpy(sent, frame, length);
+    sent_length = length;
     sends++;
     return true;
 }
@@ -73,14 +74,14 @@ int main(void)
     assert(!sends && !n.arp_misses && n.link_drops == 1);
     n.link_up = true;
     assert(!net_udp_send(&n, "x", 1));
-    assert(sends == 1 && sent.length == 60 && n.arp_misses == 1);
-    assert(read_be16(sent.bytes + 12) == 0x0806 && read_be32(sent.bytes + 38) == 0xc0000202);
+    assert(sends == 1 && sent_length == 60 && n.arp_misses == 1);
+    assert(read_be16(sent + 12) == 0x0806 && read_be32(sent + 38) == 0xc0000202);
     for (unsigned i = 42; i < 60; i++) {
-        assert(sent.bytes[i] == 0);
+        assert(sent[i] == 0);
     }
     const uint8_t mac[] = {2, 6, 7, 8, 9, 10};
     uint8_t reply[60];
-    memcpy(reply, sent.bytes, 60);
+    memcpy(reply, sent, 60);
     memcpy(reply, n.mac, 6);
     memcpy(reply + 6, mac, 6);
     write_be16(reply + 20, 2);
@@ -113,11 +114,11 @@ int main(void)
     unsigned sends_before_reply = sends;
     net_ethernet_receive(&n, arp_request, sizeof arp_request);
     assert(sends == sends_before_reply + 1);
-    assert(read_be16(sent.bytes + 20) == 2);
-    assert(!memcmp(sent.bytes + 22, n.mac, 6));
-    assert(read_be32(sent.bytes + 28) == 0xc0000201);
-    assert(!memcmp(sent.bytes + 32, mac, 6));
-    assert(read_be32(sent.bytes + 38) == 0xc0000202);
+    assert(read_be16(sent + 20) == 2);
+    assert(!memcmp(sent + 22, n.mac, 6));
+    assert(read_be32(sent + 28) == 0xc0000201);
+    assert(!memcmp(sent + 32, mac, 6));
+    assert(read_be32(sent + 38) == 0xc0000202);
     assert(n.neighbor_max - n.neighbor_expires == 240000);
 
     /* ARP replies are rate-limited per interface and defer to TX backoff. */
@@ -220,8 +221,8 @@ int main(void)
     assert(n.rx_drops == fast_drops + 1 && n.rx_other == fast_other + 1);
 
     assert(net_udp_send(&n, "abc", 3));
-    const uint8_t *ip = sent.bytes + 14, *udp = ip + 20;
-    assert(sent.length == 60 && !memcmp(sent.bytes, mac, 6));
+    const uint8_t *ip = sent + 14, *udp = ip + 20;
+    assert(sent_length == 60 && !memcmp(sent, mac, 6));
     assert(ip[1] == 0 && ip[8] == 64 && read_be16(ip + 6) == 0x4000 && read_be16(ip + 2) == 31);
     assert(checksum(ip, 20, 0) == 0);
     unsigned pseudo = checksum(ip + 12, 8, 0) ^ 65535;
@@ -236,10 +237,26 @@ int main(void)
 
     /* A zero-length datagram is valid and must not pass NULL to memcpy. */
     assert(net_udp_send(&n, NULL, 0));
-    ip = sent.bytes + 14;
+    ip = sent + 14;
     udp = ip + 20;
-    assert(sent.length == 60 && read_be16(ip + 2) == 28 && read_be16(udp + 4) == 8);
+    assert(sent_length == 60 && read_be16(ip + 2) == 28 && read_be16(udp + 4) == 8);
     assert(checksum(ip, 20, 0) == 0);
+
+    /* A prepared frame is not sent if state, stopping or link changed. */
+    net_udp_frame_t frame;
+    assert(net_udp_frame_begin(&n, &frame));
+    n.link_up = false;
+    unsigned frame_sends = sends;
+    assert(!net_udp_frame_send(&n, &frame, 0) && sends == frame_sends);
+    n.link_up = true;
+    assert(net_udp_frame_begin(&n, &frame));
+    n.stopping = true;
+    assert(!net_udp_frame_send(&n, &frame, 0) && sends == frame_sends);
+    n.stopping = false;
+    assert(net_udp_frame_begin(&n, &frame));
+    net_tx_deadline_store(&n, now + 100);
+    assert(!net_udp_frame_send(&n, &frame, 0) && sends == frame_sends);
+    net_tx_deadline_store(&n, 0);
 
     /* A neighbour ARP for another host refreshes its cached MAC. */
     uint8_t other[60];
@@ -287,13 +304,13 @@ int main(void)
     static const uint8_t broadcast[6] = {255, 255, 255, 255, 255, 255};
     unsigned sends_before_announce = sends;
     assert(net_arp_announce(&n, now));
-    assert(sends == sends_before_announce + 1 && sent.length == 60);
-    assert(!memcmp(sent.bytes, broadcast, 6));
-    assert(read_be16(sent.bytes + 12) == 0x0806 && read_be16(sent.bytes + 20) == 1);
-    assert(!memcmp(sent.bytes + 22, n.mac, 6));
-    assert(read_be32(sent.bytes + 28) == 0xc0000201 && read_be32(sent.bytes + 38) == 0xc0000201);
+    assert(sends == sends_before_announce + 1 && sent_length == 60);
+    assert(!memcmp(sent, broadcast, 6));
+    assert(read_be16(sent + 12) == 0x0806 && read_be16(sent + 20) == 1);
+    assert(!memcmp(sent + 22, n.mac, 6));
+    assert(read_be32(sent + 28) == 0xc0000201 && read_be32(sent + 38) == 0xc0000201);
     for (unsigned i = 32; i < 38; i++) {
-        assert(!sent.bytes[i]);
+        assert(!sent[i]);
     }
     n.link_up = false;
     assert(!net_arp_announce(&n, now) && sends == sends_before_announce + 1);
@@ -327,7 +344,7 @@ int main(void)
     n.target.gateway_ip = 0xc00002fe;
     now = 302001;
     assert(!net_udp_send(&n, "x", 1));
-    assert(read_be32(sent.bytes + 38) == 0xc00002fe);
+    assert(read_be32(sent + 38) == 0xc00002fe);
     for (unsigned i = 1; i < 8; i++) {
         now += 1000;
         net_arp_resolve(&n, now);
@@ -486,8 +503,8 @@ int main(void)
     assert(net_arp_resolve(&s, now));
     assert(net_udp_send(&s, "s", 1));
     assert(sends == static_sends + 1);
-    assert(!memcmp(sent.bytes, s.target.neighbor_mac, MAC_ADDR_LEN));
-    assert(read_be16(sent.bytes + 12) == 0x0800);
+    assert(!memcmp(sent, s.target.neighbor_mac, MAC_ADDR_LEN));
+    assert(read_be16(sent + 12) == 0x0800);
     unsigned static_announce_sends = sends;
     assert(net_arp_announce(&s, now) && sends == static_announce_sends);
 

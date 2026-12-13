@@ -23,26 +23,25 @@ bool net_mac_is_unicast(const uint8_t mac[MAC_ADDR_LEN])
 
 /* 14-byte Ethernet header (IEEE 802.3): destination MAC, source MAC and
  * EtherType (0x0806 ARP, 0x0800 IPv4). */
-void net_ethernet_header(net_interface_t *n, net_packet_t *p, const uint8_t mac[MAC_ADDR_LEN], uint16_t type)
+void net_ethernet_header(net_interface_t *n, uint8_t *frame, const uint8_t mac[MAC_ADDR_LEN], uint16_t type)
 {
-    memcpy(p->bytes + ETH_DST, mac, MAC_ADDR_LEN);
-    memcpy(p->bytes + ETH_SRC, n->mac, MAC_ADDR_LEN);
-    write_be16(p->bytes + ETH_TYPE, type);
-    p->length = ETH_HEADER_LEN;
+    memcpy(frame + ETH_DST, mac, MAC_ADDR_LEN);
+    memcpy(frame + ETH_SRC, n->mac, MAC_ADDR_LEN);
+    write_be16(frame + ETH_TYPE, type);
 }
 
-bool net_ethernet_send(net_interface_t *n, net_packet_t *p)
+bool net_ethernet_send(net_interface_t *n, uint8_t *frame, size_t length)
 {
-    if (p->length < ETH_HEADER_LEN || p->length > NET_FRAME_MAX) {
+    if (length < ETH_HEADER_LEN || length > NET_FRAME_MAX) {
         net_counter_increment(&n->tx_errors);
         return false;
     }
-    if (p->length < ETH_MIN_FRAME_LEN) {
-        memset(p->bytes + p->length, 0, ETH_MIN_FRAME_LEN - p->length);
-        p->length = ETH_MIN_FRAME_LEN;
+    if (length < ETH_MIN_FRAME_LEN) {
+        memset(frame + length, 0, ETH_MIN_FRAME_LEN - length);
+        length = ETH_MIN_FRAME_LEN;
     }
     n->tx_busy = false;
-    if (!net_driver_transmit(n, p->bytes, p->length)) {
+    if (!net_driver_transmit(n, frame, length)) {
         if (!n->tx_busy) {
             net_counter_increment(&n->tx_errors);
         }
@@ -58,7 +57,9 @@ void net_ethernet_receive(net_interface_t *n, const uint8_t *frame, size_t lengt
         net_counter_increment(&n->rx_drops);
         return;
     }
-    /* Drop undersize/oversize frames. */
+    /* Drop undersize/oversize frames.  ARP_PACKET_LEN (42) is the lower
+     * bound because it is the smallest frame whose complete Ethernet and
+     * ARP headers can be inspected; larger IPv4 frames are always above it. */
     if (length < ARP_PACKET_LEN || length > NET_RX_FRAME_MAX) {
         net_counter_increment(&n->rx_drops);
         return;

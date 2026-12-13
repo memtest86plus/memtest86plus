@@ -37,7 +37,7 @@ void net_ipv4_header(uint8_t *p, uint16_t length, uint16_t id, uint32_t source, 
     write_be16(p + IPV4_ID, id);
     write_be16(p + IPV4_FLAGS, IPV4_FLAG_DF);
     p[IPV4_TTL] = IPV4_DEFAULT_TTL;
-    p[IPV4_PROTO] = IPV4_PROTO_UDP;
+    p[IPV4_PROTO] = IPV4_PROTO_UDP; /* This helper is UDP-only for now. */
     write_be16(p + IPV4_CHECKSUM, 0);
     write_be32(p + IPV4_SRC, source);
     write_be32(p + IPV4_DST, dest);

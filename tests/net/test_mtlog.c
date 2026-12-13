@@ -11,6 +11,13 @@ bool enable_tty_log;
 bool enable_net_log;
 static char serial_bytes[1024], network_bytes[1024];
 static size_t serial_used, network_used;
+static unsigned test_flush_calls;
+uint32_t net_flush(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    test_flush_calls++;
+    return 0;
+}
 void net_log_record(const char *record, size_t size)
 {
     memcpy(network_bytes + network_used, record, size);
@@ -45,6 +52,9 @@ bool net_info_at(size_t slot, net_info_t *out)
 const char *net_driver_name(uint8_t driver)
 {
     return driver == NET_DRIVER_REALTEK ? "realtek" : "intel";
+}
+void net_diag_refresh(void)
+{
 }
 void tty_send_string(const char *record)
 {
@@ -106,6 +116,79 @@ int main(void)
     assert(strstr(serial_bytes, " diag2="));
     assert(strstr(serial_bytes, "deadbeef"));
     assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+
+    /* A target skipped before start reports why on the ev=net record. */
+    test_net_info[0].skip = 1; /* budget */
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_info();
+    assert(strstr(serial_bytes, " state=2 link=1 skip=1\r\n"));
+    assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+
+    /* A prepare rejection adds its sub-reason as skip=3,N. */
+    test_net_info[0].skip = 3;
+    test_net_info[0].prepare = 6; /* bridge window */
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_info();
+    assert(strstr(serial_bytes, " state=2 link=1 skip=3,6\r\n"));
+    assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+    test_net_info[0].prepare = 0;
+
+    /* A start failure reports its sub-reason. */
+    test_net_info[0].skip = 4;
+    test_net_info[0].start = 2; /* compatibility pool */
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_info();
+    assert(strstr(serial_bytes, " state=2 link=1 skip=4 start=2\r\n"));
+    assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+    test_net_info[0].start = 0;
+
+    /* A start failure also carries the MMIO reason on the record. */
+    test_net_info[0].skip = 0;
+    test_net_info[0].mmio = 3;
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_info();
+    assert(strstr(serial_bytes, " mmio=3\r\n"));
+    test_net_info[0].mmio = 0;
+
+    /* The runtime snapshot carries target mode and queue depth so a capture
+     * can distinguish "no record queued" from "queued but not transmitted". */
+    test_net_info[0].mode = 1; /* console */
+    test_net_info[0].queue_depth = 3;
+    test_net_info[0].duplicate_ip = 2;
+    test_net_info[0].arp_misses = 1;
+    test_net_info[0].arp_reply_drops = 3;
+    test_net_info[0].tx_errors = 2;
+    test_net_info[0].rx_drops = 4;
+    test_net_info[0].rx_other = 5;
+    test_net_info[0].link_drops = 1;
+    test_net_info[0].tx_wait = 9;
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_diag_snapshot();
+    assert(strstr(serial_bytes,
+                  " state=2 link=1 mode=1 nbr=0 arp=0 arpmiss=1 arpdrop=3 txerr=2 rxdrop=4 rxother=5 linkdrop=1 txwait=9 q=3 lost=0 loss_ts=? dup=2\r\n"));
+    assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+
+    /* Every test boundary emits a snapshot, even with an unchanged link. */
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_diag_snapshot();
+    assert(strstr(serial_bytes, "ev=netdiag"));
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    log_net_diag_snapshot();
+    assert(strstr(serial_bytes, "ev=netdiag"));
     enable_tty_log = false;
     serial_bytes[0] = 0;
     serial_used = 0;
@@ -146,6 +229,17 @@ int main(void)
                     "MTLOG ts=8.5 ev=netlinkdown pci=0000:01:00.0 id=8086:1528 driver=realtek link_ms=8500\r\n",
                     sizeof serial_bytes));
     assert(!strncmp(serial_bytes, network_bytes, sizeof serial_bytes));
+
+    /* A sub-second flap is suppressed but still updates the tracked state. */
+    memset(serial_bytes, 0, sizeof serial_bytes);
+    memset(network_bytes, 0, sizeof network_bytes);
+    serial_used = network_used = 0;
+    link.up = true;
+    link.time_ms = 9600;
+    link.seq = 3;
+    net_log_link_event(&link);
+    assert(!serial_bytes[0]);
+    assert(log_link_up_logged[0]);
 
     memset(serial_bytes, 0, sizeof serial_bytes);
     memset(network_bytes, 0, sizeof network_bytes);

@@ -20,6 +20,11 @@ static bool pmcsr_w1c;
  * to drop the active bits entirely.  Both cases are modelled here. */
 static bool command_intx_supported = true;
 static bool command_active_stuck;
+/* Simulated capability control bits that stay set after a write. */
+static uint16_t stuck_reg, stuck_bits;
+/* Optional target on bus 2 behind a PCI-to-PCI bridge on bus 1. */
+static bool have_bridge;
+static uint32_t bridge_config[64];
 net_driver_t net_driver_match(uint16_t v, uint16_t d)
 {
     (void)v;
@@ -71,6 +76,9 @@ void pci_config_write16(int b, int d, int f, int r, uint16_t v)
             v |= 0x0007u;
         }
     }
+    if (r == stuck_reg) {
+        v |= stuck_bits;
+    }
     unsigned shift = (r & 2) * 8;
     if (pmcsr_w1c && r == 0x44) {
         uint32_t old = (config[r / 4] >> shift) & 0xffffu;
@@ -91,10 +99,11 @@ int main(void)
     config[4] = 0x80000000;
     masks[0] = 0xffff0000;
     assert(net_pci_prepare(&c, &r));
+    assert(r.reason == NET_PREPARE_NONE);
     assert(r.resources.bar_count == 1 && r.resources.bars[0].size == 65536);
     assert(config[4] == 0x80000000 && (config[1] & 7) == 0);
     command_writes = 0;
-    net_pci_restore(&r);
+    net_pci_release(&r);
     assert(config[1] == 0 && !wrong_write && command_writes == 1);
     config[4] |= 4;
     config[5] = 1;
@@ -102,7 +111,7 @@ int main(void)
     masks[1] = 0xffffffff;
     assert(net_pci_prepare(&c, &r));
     assert(r.resources.bars[0].base == UINT64_C(0x180000000));
-    net_pci_restore(&r);
+    net_pci_release(&r);
     config[4] = 0x80000008;
     config[5] = 0;
     masks[0] = 0xfffff100;
@@ -118,7 +127,7 @@ int main(void)
     assert(r.resources.bar_count == 1 &&
            r.resources.bars[0].base == UINT64_C(0x100000000) &&
            r.resources.bars[0].size == UINT64_C(0x100000000));
-    net_pci_restore(&r);
+    net_pci_release(&r);
     /* A genuinely unimplemented 64-bit BAR reads zero in both halves. */
     masks[1] = 0;
     config[5] = 0;
@@ -162,18 +171,28 @@ int main(void)
     assert(pci_config_read16(0, 0, 0, 0x62) == 0x0006);
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x4000);
     uint32_t identity = config[0];
-    net_pci_restore(&r);
+    net_pci_release(&r);
     assert(config[0] == identity && config[0x50 / 4] == 0x6010 &&
            config[0x58 / 4] == 0x00000810);
     assert(pci_config_read16(0, 0, 0, 0x62) == 0x0006);
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x0000);
     assert(config[0x44 / 4] & 0x8000);
 
+    /* Required capability control bits that cannot be cleared are reported
+     * with a distinct prepare sub-reason. */
+    stuck_reg = 0x58;
+    stuck_bits = 0x0010; /* PCIe relaxed ordering */
+    assert(!net_pci_prepare(&c, &r));
+    assert(r.reason == NET_PREPARE_CAP_CLEAR);
+    stuck_reg = 0;
+    stuck_bits = 0;
+    assert(config[0x58 / 4] == 0x00000810);
+
     /* A firmware-set function mask is restored, but the enable bit is not. */
     config[0x70 / 4] = 0xC0000011;
     assert(net_pci_prepare(&c, &r));
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x4000);
-    net_pci_restore(&r);
+    net_pci_release(&r);
     assert(pci_config_read16(0, 0, 0, 0x72) == 0x4000);
     pmcsr_w1c = false;
     /* An ordinary bridge must forward the aperture, while a subtractive
@@ -198,20 +217,26 @@ int main(void)
     net_controller_t remote = {.id = {.bus = 2, .device = 0, .function = 0}, .vendor = 0x8086};
     have_bridge = true;
     assert(!net_pci_prepare(&remote, &r));
+    assert(r.reason == NET_PREPARE_BRIDGE);
     bridge_config[8] = 0x80008000;  /* memory window 0x80000000-0x800fffff */
     assert(net_pci_prepare(&remote, &r));
-    net_pci_restore(&r);
+    net_pci_release(&r);
     bridge_config[6] = 0x00020200;  /* primary bus does not match the bridge */
     assert(!net_pci_prepare(&remote, &r));
     bridge_config[6] = 0x00020201;
     bridge_config[8] = 0;           /* clear window: ordinary bridge rejects */
     assert(!net_pci_prepare(&remote, &r));
+    assert(r.reason == NET_PREPARE_BRIDGE);
     bridge_config[2] = 0x06040100;  /* subtractive decode accepts */
     assert(net_pci_prepare(&remote, &r));
     assert(r.resources.bar_count == 1 && r.resources.bars[0].base == 0x80010000);
-    net_pci_restore(&r);
+    net_pci_release(&r);
     have_bridge = false;
 
+    /* Quarantine disables decoding/DMA but keeps INTx masked. */
+    config[1] = 0x0007; /* I/O | memory | bus master */
+    net_pci_disable(&c.id);
+    assert(config[1] == 0x0400);
     pm_map_size = 1;
     pm_map[0] = (pm_map_t){1, 1000};
     num_pm_pages = 999;
@@ -272,7 +297,7 @@ int main(void)
     assert(net_pci_prepare(&c, &r));
     assert(r.resources.bar_count == 1 && r.resources.bars[0].size == 65536);
     assert((config[1] & 7) == 0);
-    net_pci_restore(&r);
+    net_pci_release(&r);
     command_intx_supported = true;
 
     /* A device that keeps decoding/DMA on cannot be sized safely. */
@@ -281,6 +306,23 @@ int main(void)
     masks[0] = 0xffff0000;
     command_active_stuck = true;
     assert(!net_pci_prepare(&c, &r));
+    assert(r.reason == NET_PREPARE_COMMAND);
     command_active_stuck = false;
+
+    /* The recorded reason names the first validation that failed. */
+    config[1] = 7 | 0x00100000;   /* status: capability list present */
+    config[0x34 / 4] = 0x40;      /* capability pointer */
+    config[0x40 / 4] = 0x4005;    /* MSI cap whose next pointer loops to itself */
+    assert(!net_pci_prepare(&c, &r));
+    assert(r.reason == NET_PREPARE_CAPS);
+    config[0x34 / 4] = 0;
+
+    config[1] = 7;
+    config[4] = 0x80000008;       /* masked size is not a power of two */
+    config[5] = 0;
+    masks[0] = 0xfffff100;
+    assert(!net_pci_prepare(&c, &r));
+    assert(r.reason == NET_PREPARE_BAR);
+
     puts("PCI resources: BAR pairs, malformed masks/capabilities, restoration and transactional RAM exclusion passed");
 }

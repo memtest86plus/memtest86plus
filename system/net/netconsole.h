@@ -26,4 +26,9 @@ static inline bool net_queue_pending(net_interface_t *interface)
     return net_queue_depth(interface) != 0;
 }
 
+static inline bool net_loss_pending(net_interface_t *interface)
+{
+    return __atomic_load_n(&interface->records_lost, __ATOMIC_RELAXED) > __atomic_load_n(&interface->loss_reported, __ATOMIC_RELAXED);
+}
+
 #endif

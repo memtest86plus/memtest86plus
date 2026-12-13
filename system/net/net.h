@@ -21,6 +21,10 @@
 /* Maximum controllers returned by net_info(). */
 #define NET_INFO_MAX 16
 
+/* Sentinel values for net_info_t fields. */
+#define NET_MODE_UNSET 0xff
+#define NET_INDEX_UNSET 0xff
+
 /* Maximum accepted received Ethernet frame, including VLAN tags and FCS.
  * Nothing the stack consumes is close to 512 bytes; drivers may keep a
  * larger hardware DMA unit and let the shared receive path drop the rest. */
@@ -30,30 +34,43 @@
 #define NET_DIAG_WORDS 32
 
 typedef struct {
-    uint8_t index;
-    uint8_t bus, device, function;
-    uint16_t vendor, device_id;
-    uint8_t revision, driver, state;
-    uint8_t mode;
-    uint8_t skip; /* 0 none, 1 budget, 2 arena, 3 prepare */
-    uint8_t arp_retries;
-    bool link_up;
-    bool neighbor_valid;
+    /* Report-only counters, read with relaxed atomics and never used to synchronize service state. */
     uint32_t records_lost;
     uint32_t loss_ts_ds;
     uint32_t queue_depth;
+    uint32_t tx_wait;
     uint32_t duplicate_ip;
+    uint32_t arp_misses, tx_errors;
+#if CONFIG_NET_RX
+    uint32_t arp_reply_drops;
+#endif
+    uint32_t rx_drops, rx_other, link_drops;
 #if CONFIG_NET_DIAGS
     uint32_t diag[NET_DIAG_WORDS];
 #endif
+    uint16_t vendor, device_id;
+    /* Single-byte report-only state; readers cannot see a torn value. */
+    uint8_t index;
+    uint8_t bus, device, function;
+    uint8_t revision, driver, state;
+    uint8_t mode;
+    uint8_t skip; /* net_skip_t reason (NET_SKIP_*), see net_internal.h */
+    uint8_t prepare; /* net_prepare_reason_t, valid when skip is NET_SKIP_PREPARE */
+    uint8_t start; /* net_start_reason_t, valid when skip is NET_SKIP_START */
+    uint8_t mmio; /* net_mmio_reason_t recorded for a start failure */
+    uint8_t arp_retries;
+    bool link_up;
+    bool neighbor_valid;
+    bool loss_ts_valid;
+    bool drain_incomplete;
 } net_info_t;
 
 typedef struct {
     uint32_t time_ms;
     uint32_t seq; /* orders a pending link-up/down pair; not a timestamp */
+    uint16_t vendor, device_id;
     uint8_t index;
     uint8_t bus, device, function;
-    uint16_t vendor, device_id;
     uint8_t driver;
     bool up;
 } net_link_event_t;
@@ -82,9 +99,9 @@ void net_set_owner(int cpu);
 void net_set_link_event_handler(net_link_event_handler_t handler);
 #endif
 void net_link_event_flush(void);
-void net_suspend(void);
+bool net_suspend(void);
 void net_resume(int cpu);
-void net_shutdown(void);
+bool net_shutdown(void);
 void net_prepare(void);
 void net_reconnect(void);
 uint64_t net_mmio_pde(uint64_t physical, uint64_t fallback);
@@ -170,15 +187,17 @@ static inline void net_set_link_event_handler(net_link_event_handler_t handler)
 static inline void net_link_event_flush(void)
 {
 }
-static inline void net_suspend(void)
+static inline bool net_suspend(void)
 {
+    return true;
 }
 static inline void net_resume(int cpu)
 {
     (void)cpu;
 }
-static inline void net_shutdown(void)
+static inline bool net_shutdown(void)
 {
+    return true;
 }
 static inline void net_prepare(void)
 {

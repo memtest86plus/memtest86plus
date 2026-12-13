@@ -39,10 +39,10 @@ typedef struct net_interface {
     uintptr_t mmio;
     /* Arena and guard bookkeeping, owned by the service path. */
     uint32_t driver_offset, driver_base; /* Driver-private state and its start. */
-    uint32_t guard_offset, guard_size;
+    uint32_t guard_offset;
     uint32_t queue_offset;
     uint32_t frame_offset;
-    uint32_t loss_reported;
+    uint32_t loss_reported; /* Loss report progress, relaxed atomics. */
     /* Report-only counters and loss timestamp, read and written with relaxed
      * atomics or net_counter_increment(). */
     uint32_t records_lost;
@@ -71,6 +71,7 @@ typedef struct net_interface {
     bool started;
     bool tx_busy;
     bool drain_incomplete;
+    volatile bool stopping;
     bool loss_ts_valid;
     /* Serializes loss-count/timestamp publication against report clearing. */
     volatile bool loss_lock;
@@ -123,7 +124,8 @@ static inline void net_tx_deadline_store(net_interface_t *interface, uint64_t va
 static inline uint64_t net_send_blocked_until(const net_interface_t *interface)
 {
     uint64_t deadline = net_tx_deadline_load(interface);
-    if (!interface->neighbor_valid && interface->arp_deadline > deadline) {
+    if (!__atomic_load_n(&interface->neighbor_valid, __ATOMIC_RELAXED) &&
+        interface->arp_deadline > deadline) {
         deadline = interface->arp_deadline;
     }
     return deadline;
@@ -136,7 +138,7 @@ static inline bool net_send_blocked(const net_interface_t *interface, uint64_t n
 
 static inline void net_link_up_reset(net_interface_t *interface)
 {
-    interface->arp_retries = 0;
+    __atomic_store_n(&interface->arp_retries, 0, __ATOMIC_RELAXED);
     interface->arp_deadline = 0;
     interface->loss_deadline = 0;
 #if CONFIG_NET_RX
@@ -146,18 +148,47 @@ static inline void net_link_up_reset(net_interface_t *interface)
     net_tx_deadline_store(interface, 0);
 }
 
+static inline void net_neighbor_invalidate(net_interface_t *interface)
+{
+    __atomic_store_n(&interface->neighbor_valid, false, __ATOMIC_RELAXED);
+    interface->neighbor_expires = 0;
+    interface->neighbor_max = 0;
+}
+
 /* A newly up link may still be settling; avoid losing the first UDP frame. */
 static inline bool net_link_settling(const net_interface_t *interface, uint64_t now)
 {
     return interface->link_settle_deadline && !net_expired(now, interface->link_settle_deadline);
 }
 
+/* Mutable status fields shared with report snapshots use relaxed atomics;
+ * snapshots are per-field consistent, not transactionally coherent. */
+static inline uint8_t net_interface_state(const net_interface_t *interface)
+{
+    return __atomic_load_n(&interface->state, __ATOMIC_RELAXED);
+}
+
+static inline void net_interface_set_state(net_interface_t *interface, uint8_t state)
+{
+    __atomic_store_n(&interface->state, state, __ATOMIC_RELAXED);
+}
+
+static inline bool net_interface_link_up(const net_interface_t *interface)
+{
+    return __atomic_load_n(&interface->link_up, __ATOMIC_RELAXED);
+}
+
+static inline void net_interface_set_link_up(net_interface_t *interface, bool up)
+{
+    __atomic_store_n(&interface->link_up, up, __ATOMIC_RELAXED);
+}
+
 /* Shared service pacing gate for queued, console and UDP frame output.
- * Callers keep explicit state checks and link-drop accounting separately. */
+ * Callers keep explicit state/stopping checks and link-drop accounting separately. */
 #ifdef NET_HOSTED
 static inline bool net_interface_tx_gated(const net_interface_t *interface, uint64_t now)
 {
-    if (!interface->link_up || net_link_settling(interface, now)) {
+    if (!net_interface_link_up(interface) || net_link_settling(interface, now)) {
         return true;
     }
     return net_send_blocked(interface, now);
@@ -211,9 +242,8 @@ static inline uint32_t *net_diag_words(net_interface_t *interface)
 
 static inline void net_driver_quarantine(net_interface_t *interface)
 {
-    const net_identity_t *id = &interface->resources.controller.id;
-    pci_config_write16(id->bus, id->device, id->function, 4, 0);
-    interface->state = NET_QUARANTINED;
+    net_pci_disable(&interface->resources.controller.id);
+    net_interface_set_state(interface, NET_QUARANTINED);
 }
 
 size_t net_driver_memory(net_driver_t driver);
@@ -222,9 +252,16 @@ size_t net_driver_budget(net_driver_t driver);
 /* Transmit copies the entire frame before returning success. */
 bool net_driver_transmit(net_interface_t *interface, const void *frame, size_t length);
 bool net_driver_poll(net_interface_t *interface);
+#if CONFIG_NET_DIAGS
 void net_driver_diag(net_interface_t *interface);
-bool net_driver_start(net_interface_t *interface);
-bool net_driver_stop(net_interface_t *interface);
+#else
+static inline void net_driver_diag(net_interface_t *interface)
+{
+    (void)interface;
+}
+#endif
+bool net_driver_start(net_interface_t *interface, net_start_reason_t *reason);
+bool net_driver_stop_failed(net_interface_t *interface);
 bool net_driver_pending(net_interface_t *interface);
 
 void net_link_event_changed(net_interface_t *interface, bool up);

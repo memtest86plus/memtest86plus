@@ -44,6 +44,7 @@
 #define POP_LI      (POP_C + 5)
 
 #define MILLISEC    1000
+#define NET_LINK_EVENT_MIN_MS 1000
 
 #define LOG_INTERVAL     10  // Seconds between serial log progress lines.
 
@@ -374,6 +375,7 @@ static bool     log_running    = false;
 static bool     log_error_seen = false;
 static bool     log_test_started = false;
 static bool     log_link_up_logged[NET_INFO_MAX];
+static uint32_t log_link_ms[NET_INFO_MAX];
 
 static void slog_end(char *pos);
 
@@ -420,6 +422,13 @@ void net_log_link_event(const net_link_event_t *event)
         log_link_up_logged[event->index] = false;
         if (!log_test_started) return;
     }
+    /* Keep the tracked state above current, but do not let a flapping
+     * link flood the queue with transition records. */
+    if (log_link_ms[event->index] &&
+        event->time_ms - log_link_ms[event->index] < NET_LINK_EVENT_MIN_MS) {
+        return;
+    }
+    log_link_ms[event->index] = event->time_ms;
 
     uint32_t relative_ms = event->time_ms - log_start_ms;
     char *pos = slog_begin_at(relative_ms, event->up ? "netlinkup" : "netlinkdown");
@@ -582,6 +591,7 @@ void log_start(void)
     }
     log_test_started = false;
     memset(log_link_up_logged, 0, sizeof(log_link_up_logged));
+    memset(log_link_ms, 0, sizeof(log_link_ms));
 
     slog("start", " version=" MT_VERSION "." GIT_HASH " arch=" SLOG_ARCH
                    " features=\"" NETWORK_FEATURES "\"");
@@ -621,6 +631,20 @@ static void log_net_info(void)
              (uintptr_t)net.revision, net_driver_name(net.driver),
              net.state == NET_RUNNING ? 1 : 0,
              (int)net.state, net.link_up ? 1 : 0);
+        if (net.skip) {
+            if (net.prepare) {
+                pos = buf_printf(pos, " skip=%i,%i",
+                                 (uintptr_t)net.skip, (uintptr_t)net.prepare);
+            } else {
+                pos = buf_printf(pos, " skip=%i", (uintptr_t)net.skip);
+            }
+        }
+        if (net.start) {
+            pos = buf_printf(pos, " start=%i", (uintptr_t)net.start);
+        }
+        if (net.mmio) {
+            pos = buf_printf(pos, " mmio=%i", (uintptr_t)net.mmio);
+        }
         slog_end(pos);
 #if CONFIG_NET_DIAGS
         bool any = false;
@@ -650,6 +674,88 @@ static void log_net_info(void)
             log_link_up_logged[net.index] = net.link_up;
         }
     }
+}
+
+/* Runtime snapshot: refresh driver diagnostics so a record shows TX/queue
+ * state after real traffic, not just the post-open snapshot. */
+static void log_net_diag_snapshot(void)
+{
+    net_diag_refresh();
+    net_info_t net;
+    for (size_t i = 0; net_info_at(i, &net); i++) {
+        /* Only configured targets matter here; the start ev=net record
+         * already describes the unconfigured controllers. */
+        if (net.mode == NET_MODE_UNSET) {
+            continue;
+        }
+        char *pos = slog_begin("netdiag");
+        pos = log_net_prefix(pos, &net);
+#if CONFIG_NET_RX
+        pos = buf_printf(pos, " state=%i link=%i mode=%i nbr=%i arp=%u arpmiss=%u",
+             (int)net.state, net.link_up ? 1 : 0, (int)net.mode,
+             net.neighbor_valid ? 1 : 0,
+             (uintptr_t)net.arp_retries, (uintptr_t)net.arp_misses);
+        pos = buf_printf(pos, " arpdrop=%u", (uintptr_t)net.arp_reply_drops);
+        pos = buf_printf(pos, " txerr=%u rxdrop=%u rxother=%u linkdrop=%u txwait=%u q=%u lost=%u loss_ts=",
+             (uintptr_t)net.tx_errors, (uintptr_t)net.rx_drops,
+             (uintptr_t)net.rx_other, (uintptr_t)net.link_drops, (uintptr_t)net.tx_wait,
+             (uintptr_t)net.queue_depth,
+             (uintptr_t)net.records_lost);
+#else
+        pos = buf_printf(pos, " state=%i link=%i mode=%i nbr=%i arp=%u arpmiss=%u txerr=%u rxdrop=%u rxother=%u linkdrop=%u txwait=%u q=%u lost=%u loss_ts=",
+             (int)net.state, net.link_up ? 1 : 0, (int)net.mode,
+             net.neighbor_valid ? 1 : 0,
+             (uintptr_t)net.arp_retries, (uintptr_t)net.arp_misses,
+             (uintptr_t)net.tx_errors, (uintptr_t)net.rx_drops,
+             (uintptr_t)net.rx_other, (uintptr_t)net.link_drops, (uintptr_t)net.tx_wait,
+             (uintptr_t)net.queue_depth,
+             (uintptr_t)net.records_lost);
+#endif
+        if (net.loss_ts_valid) {
+            pos = buf_printf(pos, "%u.%u", (uintptr_t)(net.loss_ts_ds / 10),
+                             (uintptr_t)(net.loss_ts_ds % 10));
+        } else {
+            pos = buf_printf(pos, "?");
+        }
+        if (net.drain_incomplete) {
+            pos = buf_printf(pos, " drain=pending");
+        }
+        if (net.duplicate_ip) {
+            pos = buf_printf(pos, " dup=%u", (uintptr_t)net.duplicate_ip);
+        }
+        slog_end(pos);
+    }
+#if CONFIG_NET_DIAGS
+    /* Queue the compact state lines for every target before the bulky
+     * diagnostic records, so a nearly full queue keeps the useful ones. */
+    for (size_t i = 0; net_info_at(i, &net); i++) {
+        if (net.mode == NET_MODE_UNSET) {
+            continue;
+        }
+        bool any = false;
+        for (unsigned word = 0; word < NET_DIAG_WORDS; word++) {
+            any |= net.diag[word] != 0;
+        }
+        if (any) {
+            char *pos = slog_begin("netdiag");
+            pos = log_net_prefix(pos, &net);
+            pos = buf_printf(pos, " diag=");
+            pos = log_net_diag_words(pos, net.diag, 0, 16);
+            slog_end(pos);
+        }
+        bool any2 = false;
+        for (unsigned word = 16; word < NET_DIAG_WORDS; word++) {
+            any2 |= net.diag[word] != 0;
+        }
+        if (any2) {
+            char *pos = slog_begin("netdiag");
+            pos = log_net_prefix(pos, &net);
+            pos = buf_printf(pos, " diag2=");
+            pos = log_net_diag_words(pos, net.diag, 16, 32);
+            slog_end(pos);
+        }
+    }
+#endif
 }
 
 #define NET_LOG_FLUSH_MS 100
@@ -694,6 +800,13 @@ void log_run_start(void)
              (uintptr_t)ram.tRCD, (uintptr_t)ram.tRP, (uintptr_t)ram.tRAS);
     }
 
+    /* Emit the network inventory before the SPD records so a full queue
+     * cannot evict the interface list. */
+    if (enable_net_log) {
+        net_flush(NET_LOG_FLUSH_MS);
+    }
+    log_net_info();
+
     for (int i = 0; i < MAX_SPD_SLOT; i++) {
         const spd_info *spdi = &spd_slot_cache[i];
         if (!spdi->isValid) continue;
@@ -716,10 +829,6 @@ void log_run_start(void)
         slog_end(pos);
     }
 
-    if (enable_net_log) {
-        net_flush(NET_LOG_FLUSH_MS);
-    }
-    log_net_info();
     log_running = true;
     net_link_event_flush();
 }
@@ -734,6 +843,10 @@ void log_event(log_event_t event)
         log_test_started = true;
     }
 
+    if (enable_net_log) {
+        (void)net_flush(0);
+    }
+
     net_link_event_flush();
 
     switch (event) {
@@ -743,12 +856,16 @@ void log_event(log_event_t event)
       case LOG_PASS_END:
         slog("pass_end", " pass=%i errors=%u status=%s",
              pass_num, (uintptr_t)error_count, error_count == 0 ? "pass" : "fail");
+        log_net_diag_snapshot();
         break;
       case LOG_TEST_START: {
         log_error_seen = false;
         const char *text;
         int len = test_desc_text(test_num, &text);
-        char name[40];
+        char name[sizeof(test_list[0].description)];
+        if (len >= (int)sizeof name) {
+            len = sizeof name - 1;
+        }
         memcpy(name, text, len);
         name[len] = '\0';
         slog("test_start", " test=%i name=\"%s\"", test_num, name);
@@ -756,6 +873,7 @@ void log_event(log_event_t event)
       }
       case LOG_TEST_END:
         slog("test_end", " test=%i errors=%i", test_num, test_list[test_num].errors);
+        log_net_diag_snapshot();
         break;
     }
 }

@@ -3,6 +3,9 @@
 #include "net_internal.h"
 #include "pci.h"
 #include "../pci.h"
+#ifndef NET_HOSTED
+#include "../../lib/print.h"
+#endif
 
 /* Ordered enumeration of all Ethernet controllers, read-only. */
 size_t net_pci_discover(net_controller_t *controllers, size_t capacity)
@@ -134,7 +137,21 @@ size_t net_pci_select_device(const net_controller_t *controllers, size_t count,
 #define WRITE16(c, r, v) pci_config_write16((c)->id.bus, (c)->id.device, (c)->id.function, (r), (v))
 #define WRITE32(c, r, v) pci_config_write32((c)->id.bus, (c)->id.device, (c)->id.function, (r), (v))
 
-void net_pci_restore(const net_pci_prepare_t *r)
+void net_pci_disable(const net_identity_t *id)
+{
+    /* Quarantine only needs INTx masked: MSI and MSI-X were disabled when
+     * the controller was claimed and are never re-enabled by the drivers or
+     * by net_pci_release(). */
+    uint16_t command = pci_config_read16(id->bus, id->device, id->function, PCI_COMMAND_REG);
+    pci_config_write16(id->bus, id->device, id->function, PCI_COMMAND_REG, (command & ~PCI_COMMAND_DISABLE_MASK) | PCI_COMMAND_INTX_DISABLE);
+    if (!(pci_config_read16(id->bus, id->device, id->function, PCI_COMMAND_REG) & PCI_COMMAND_INTX_DISABLE)) {
+#ifndef NET_HOSTED
+        printf(NET_STATUS_INTX_ROW, 0, "netconsole: pci:%02x:%02x.%x INTx mask not available", id->bus, id->device, id->function);
+#endif
+    }
+}
+
+void net_pci_release(const net_pci_prepare_t *r)
 {
     const net_pci_resources_t *res = &r->resources;
     const net_controller_t *c = &res->controller;
@@ -183,9 +200,10 @@ static void pci_store_capability(net_pci_resources_t *r, unsigned pos, unsigned 
     cap->control = control;
 }
 
-static bool capabilities(net_pci_resources_t *r)
+static bool capabilities(net_pci_resources_t *r, uint8_t *failure)
 {
     const net_controller_t *c = &r->controller;
+    *failure = NET_PREPARE_CAPS;
     if (!(READ16(c, PCI_STATUS_REG) & PCI_STATUS_CAP_LIST)) {
         return true;
     }
@@ -240,6 +258,7 @@ static bool capabilities(net_pci_resources_t *r)
                 must_clear = PCI_MSIX_CTRL_ENABLE;
             }
             if (!pci_capability_write_verify(c, offset, value, must_clear, delay)) {
+                *failure = NET_PREPARE_CAP_CLEAR;
                 return false;
             }
         } else if (kind == PCI_CAP_PCIE) {
@@ -256,6 +275,7 @@ static bool capabilities(net_pci_resources_t *r)
             if (devctl & clear) {
                 devctl &= ~clear;
                 if (!pci_capability_write_verify(c, pos + 8, devctl, clear, 0)) {
+                    *failure = NET_PREPARE_CAP_CLEAR;
                     return false;
                 }
             }
@@ -406,6 +426,7 @@ bool net_pci_prepare(const net_controller_t *c, net_pci_prepare_t *r)
     }
     /* Disable DMA, decoding, INTx, and MWI before destructive BAR sizing. */
     WRITE16(c, PCI_COMMAND_REG, (res->command & ~PCI_COMMAND_DISABLE_MASK) | PCI_COMMAND_INTX_DISABLE);
+    r->reason = NET_PREPARE_COMMAND;
     uint16_t command = READ16(c, PCI_COMMAND_REG);
     if (command & PCI_COMMAND_ACTIVE_MASK) {
         goto fail;
@@ -413,9 +434,13 @@ bool net_pci_prepare(const net_controller_t *c, net_pci_prepare_t *r)
     /* "Interrupt Disable" is a PCI 2.3 bit; older devices must hardwire it
      * to zero (RTL8169S), so its readback cannot gate claiming the device.
      * The active bits above are the ones that matter: no decode, no DMA. */
-    if (!capabilities(res)) {
+    uint8_t cap_failure = NET_PREPARE_CAPS;
+    r->reason = NET_PREPARE_CAPS;
+    if (!capabilities(res, &cap_failure)) {
+        r->reason = cap_failure;
         goto fail;
     }
+    r->reason = NET_PREPARE_BAR;
     for (int i = 0; i < NET_PCI_BAR_COUNT; i++) {
         uint32_t original = r->original_bar[i];
         if (original & 1) {
@@ -453,11 +478,16 @@ bool net_pci_prepare(const net_controller_t *c, net_pci_prepare_t *r)
             i++;
         }
     }
-    if (!res->bar_count || !bridge_forwards(c, res->bars, res->bar_count)) {
+    if (!res->bar_count) {
         goto fail;
     }
+    r->reason = NET_PREPARE_BRIDGE;
+    if (!bridge_forwards(c, res->bars, res->bar_count)) {
+        goto fail;
+    }
+    r->reason = NET_PREPARE_NONE;
     return true;
 fail:
-    net_pci_restore(r);
+    net_pci_release(r);
     return false;
 }
