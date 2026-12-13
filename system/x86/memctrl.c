@@ -90,6 +90,10 @@ void memctrl_init(void)
       case IMC_LNL:
       case IMC_PTL:
         get_imc_config_intel_mtl();
+        break;
+      case IMC_NVL_S:
+        get_imc_config_intel_nvl();
+        break;
       default:
         break;
     }
