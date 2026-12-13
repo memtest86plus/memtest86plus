@@ -115,7 +115,6 @@ int print_spd_startup_info(void)
 
         ram_slot_info[spdidx].slot_idx = spdidx;
         ram_slot_info[spdidx].isPopulated = curspd.isValid;
-        // The modules' temperature sensors can't be read here.
         ram_slot_info[spdidx].hasTempSensor = false;
 
         spd_slot_cache[spdidx] = curspd;
@@ -133,6 +132,14 @@ int print_spd_startup_info(void)
 
         print_spdi(curspd, ROW_SPD+spd_line_idx);
         spd_line_idx++;
+    }
+
+    // The firmware can tell us the modules' temperatures, if we can work out
+    // which of its sensors is for which module.
+    if (temp_match_memory_sensors(spd_line_idx)) {
+        for (uint8_t spdidx = 0; spdidx < MAX_SPD_SLOT; spdidx++) {
+            ram_slot_info[spdidx].hasTempSensor = ram_slot_info[spdidx].isPopulated;
+        }
     }
 
     return spd_line_idx;
