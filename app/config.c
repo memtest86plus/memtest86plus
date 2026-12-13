@@ -69,6 +69,10 @@
 
 #define SEL_AREA    (SEL_W * SEL_H)
 
+#ifndef LOG_MAX_PASSES
+#define LOG_MAX_PASSES 0
+#endif
+
 //------------------------------------------------------------------------------
 // Private Variables
 //------------------------------------------------------------------------------
@@ -120,7 +124,7 @@ power_save_t    power_save         = POWER_SAVE_HIGH;
 bool            enable_tty         = false;
 bool            enable_tty_log     = false;             // Machine-parseable serial log instead of interactive console
 bool            enable_net_log     = false;             // Machine-parseable network log
-int             log_max_passes     = 0;                 // Reboot after N passes in log mode (0 = unlimited)
+int             log_max_passes     = LOG_MAX_PASSES;    // Reboot after N passes in log mode (0 = unlimited)
 uintptr_t       tty_address        = 0x3F8;             // Legacy IO or MMIO Address accepted
 int             tty_baud_rate      = 115200;
 int             tty_update_period  = 2;                 // Update TTY every 2 seconds (default)
