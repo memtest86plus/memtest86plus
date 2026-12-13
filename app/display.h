@@ -92,10 +92,16 @@ typedef enum {
     prints(7, 68, status)
 
 #define display_threading(nb, mode) \
-    printf(7,31, "%uT (%s)", nb, mode)
+    { \
+        clear_screen_region(7, 31, 7, 41); \
+        printf(7, 31, "%uT (%s)", nb, mode); \
+    }
 
 #define display_threading_disabled() \
-    prints(7,31, "Disabled")
+    { \
+        clear_screen_region(7, 31, 7, 41); \
+        prints(7, 31, "Disabled"); \
+    }
 
 #define display_cpu_topo_hybrid(num_pcores, num_ecores, num_threads) \
     { \
