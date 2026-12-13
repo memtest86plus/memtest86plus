@@ -24,6 +24,7 @@ static uint16_t extra_initial_sleep_for_smb_transaction = 0;
 
 static int8_t spd_page = -1;
 static int8_t last_adr = -1;
+static uint8_t spd5_hubs = 0;   // SPD5 hubs identified so far (one bit per address)
 
 // Functions Prototypes
 static bool setup_smb_controller(void);
@@ -37,6 +38,8 @@ static bool ich5_get_smb(void);
 static bool ali_get_smb(uint8_t address);
 static uint8_t ich5_process(void);
 static void ich5_wait_spd5_hub_ready(uint8_t smbus_adr);
+static void ich5_set_spd5_page(uint8_t smbus_adr, uint8_t page);
+static bool ich5_is_spd5_hub(uint8_t smbus_adr);
 static uint8_t ich5_read_spd_byte(uint8_t adr, uint16_t cmd);
 static uint8_t nf_read_spd_byte(uint8_t smbus_adr, uint8_t spd_adr);
 static uint8_t ali_m1563_read_spd_byte(uint8_t smbus_adr, uint8_t spd_adr);
@@ -65,6 +68,9 @@ int print_spd_startup_info(void)
 
         if (!curspd.isValid)
             continue;
+
+        // Leave a SPD5 hub on page 0: some only expose their registers (temperature) there.
+        get_spd(spdidx, 0);
 
         ram_slot_info[spdidx].display_idx = spd_line_idx;
         ram_slot_info[spdidx].hasTempSensor = curspd.hasTempSensor;
@@ -188,7 +194,8 @@ static const uint16_t intel_ich5_dids[] =
     //0xA822,  // Lunar Lake
     0xE322,  // Panther Lake-H (SOC)
     //0xE422,  // Panther Lake-P (SOC)
-    0x4D22   // Wildcat Lake (SOC)
+    0x4D22,  // Wildcat Lake (SOC)
+    0x6E23   // Nova Lake-S (PCH)
 };
 
 static bool find_in_did_array(uint16_t did, const uint16_t * ids, unsigned int size)
@@ -602,54 +609,16 @@ static uint8_t ich5_read_spd_byte(uint8_t smbus_adr, uint16_t spd_adr)
             uint8_t adr_page = spd_adr / 128;
 
             if (adr_page != spd_page || last_adr != smbus_adr) {
-                uint8_t rc;
-
-                // The page switch is a write: check MR0/MR1 for a SPD5118/5108 hub, or it would corrupt the device.
-                uint8_t id[2];
-                for (int i = 0; i < 2; i++) {
-                    __outb((smbus_adr << 1) | I2C_READ, SMBHSTADD);
-                    __outb(SPD5_HUB_ID_MSB + i, SMBHSTCMD);
-                    __outb(SMBHSTCNT_BYTE_DATA, SMBHSTCNT);
-                    if (ich5_process() != 0) {
+                // The page switch is a write: identify the SPD5118/5108 hub first, or it would corrupt the device.
+                uint8_t hub_bit = 1 << (smbus_adr & 7);
+                if (!(spd5_hubs & hub_bit)) {
+                    if (!ich5_is_spd5_hub(smbus_adr)) {
                         return 0xFF;
                     }
-                    id[i] = __inb(SMBHSTDAT0);
-                }
-                if (id[0] != 0x51 || (id[1] != 0x18 && id[1] != 0x08)) {
-                    return 0xFF;
+                    spd5_hubs |= hub_bit;
                 }
 
-                // DDR5 SPD Bank switch can be achieved using 2 methods
-                if(((smbus_id >> 16) & 0xFFFF) == PCI_VID_INTEL) {
-                    // On Intel, we use the process call method because the SMBUS write command
-                    // is sometimes disabled by BIOS to avoid unexpected SPD corruption
-                    __outb((smbus_adr << 1) | I2C_READ, SMBHSTADD);
-                    __outb(SPD5_HUB_I2C_CONF & 0x7F, SMBHSTCMD);
-                    __outb(adr_page & 7, SMBHSTDAT0);
-                    __outb(0, SMBHSTDAT1);
-                    __outb(SMBHSTCNT_PROC_CALL, SMBHSTCNT);
-
-                    rc = ich5_process();
-
-                    // These dummy read are mandatory to terminate a Proc Call
-                    __inb(SMBHSTDAT0);
-                    __inb(SMBHSTDAT1);
-
-                } else {
-                    // On AMD, we continue to use the standard smbus write command as it seems
-                    // more reliable than the process call method. This may be reevaluated later.
-                    __outb((smbus_adr << 1) | I2C_WRITE, SMBHSTADD);
-                    __outb(SPD5_HUB_I2C_CONF & 0x7F, SMBHSTCMD);
-                    __outb(adr_page & 7, SMBHSTDAT0);
-                    __outb(SMBHSTCNT_BYTE_DATA, SMBHSTCNT);
-
-                    rc = ich5_process();
-                }
-
-                // Wait until SPD Hub is ready
-                if (rc == 0) {
-                    ich5_wait_spd5_hub_ready(smbus_adr);
-                }
+                ich5_set_spd5_page(smbus_adr, adr_page);
 
                 spd_page = adr_page;
                 last_adr = smbus_adr;
@@ -674,6 +643,72 @@ static uint8_t ich5_read_spd_byte(uint8_t smbus_adr, uint16_t spd_adr)
     } else {
         return 0xFF;
     }
+}
+
+static int ich5_read_spd5_reg(uint8_t smbus_adr, uint8_t reg)
+{
+    __outb((smbus_adr << 1) | I2C_READ, SMBHSTADD);
+    __outb(reg, SMBHSTCMD);
+    __outb(SMBHSTCNT_BYTE_DATA, SMBHSTCNT);
+
+    return (ich5_process() == 0) ? __inb(SMBHSTDAT0) : -1;
+}
+
+static void ich5_set_spd5_page(uint8_t smbus_adr, uint8_t page)
+{
+    uint8_t rc;
+
+    // DDR5 SPD Bank switch can be achieved using 2 methods
+    if(((smbus_id >> 16) & 0xFFFF) == PCI_VID_INTEL) {
+        // On Intel, we use the process call method because the SMBUS write command
+        // is sometimes disabled by BIOS to avoid unexpected SPD corruption
+        __outb((smbus_adr << 1) | I2C_READ, SMBHSTADD);
+        __outb(SPD5_HUB_I2C_CONF & 0x7F, SMBHSTCMD);
+        __outb(page & 7, SMBHSTDAT0);
+        __outb(0, SMBHSTDAT1);
+        __outb(SMBHSTCNT_PROC_CALL, SMBHSTCNT);
+
+        rc = ich5_process();
+
+        // These dummy read are mandatory to terminate a Proc Call
+        __inb(SMBHSTDAT0);
+        __inb(SMBHSTDAT1);
+
+    } else {
+        // On AMD, we continue to use the standard smbus write command as it seems
+        // more reliable than the process call method. This may be reevaluated later.
+        __outb((smbus_adr << 1) | I2C_WRITE, SMBHSTADD);
+        __outb(SPD5_HUB_I2C_CONF & 0x7F, SMBHSTCMD);
+        __outb(page & 7, SMBHSTDAT0);
+        __outb(SMBHSTCNT_BYTE_DATA, SMBHSTCNT);
+
+        rc = ich5_process();
+    }
+
+    // Wait until SPD Hub is ready
+    if (rc == 0) {
+        ich5_wait_spd5_hub_ready(smbus_adr);
+    }
+}
+
+static bool ich5_is_spd5_hub(uint8_t smbus_adr)
+{
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int id0 = ich5_read_spd5_reg(smbus_adr, SPD5_HUB_ID_MSB);
+        int id1 = ich5_read_spd5_reg(smbus_adr, SPD5_HUB_ID_LSB);
+
+        if (id0 == 0x51 && (id1 == 0x18 || id1 == 0x08)) {
+            return true;
+        }
+
+        // Some hubs read all registers but MR11 as 0 while the page is not 0: go back to page 0.
+        int mode = ich5_read_spd5_reg(smbus_adr, SPD5_HUB_I2C_CONF);
+        if (attempt || id0 != 0 || id1 != 0 || mode < 0 || (mode & 0xF8) || !(mode & 7)) {
+            return false;
+        }
+        ich5_set_spd5_page(smbus_adr, 0);
+    }
+    return false;
 }
 
 // Poll SPD5 hub MR48[3] "write in progress" for up to ~25 ms.
