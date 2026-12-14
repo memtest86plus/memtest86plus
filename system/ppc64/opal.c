@@ -34,6 +34,8 @@
 #define OPAL_PCI_MAP_DMA_WINDOW 44
 #define OPAL_PCI_RESET          49
 #define OPAL_PCI_POLL           62
+#define OPAL_XSCOM_READ         65
+#define OPAL_XSCOM_WRITE        66
 #define OPAL_REINIT_CPUS        70
 #define OPAL_SENSOR_READ        88
 
@@ -257,6 +259,25 @@ bool opal_pci_map_dma_window(uint64_t phb_id, uint64_t pe_number, uint64_t table
     // address. We only use the first. The table has a single level.
     uint64_t window_id = pe_number << 1;
     return opal_call(phb_id, pe_number, window_id, 1, table_addr, table_size, page_size, OPAL_PCI_MAP_DMA_WINDOW) == OPAL_SUCCESS;
+}
+
+bool opal_xscom_read(uint32_t chip_id, uint64_t addr, uint64_t *value)
+{
+    if (!opal_available()) return false;
+
+    uint64_t value_be = 0;
+    if (opal_call(chip_id, addr, (uintptr_t)&value_be, 0, 0, 0, 0, OPAL_XSCOM_READ) != OPAL_SUCCESS) {
+        return false;
+    }
+    *value = __builtin_bswap64(value_be);
+    return true;
+}
+
+bool opal_xscom_write(uint32_t chip_id, uint64_t addr, uint64_t value)
+{
+    if (!opal_available()) return false;
+
+    return opal_call(chip_id, addr, value, 0, 0, 0, 0, OPAL_XSCOM_WRITE) == OPAL_SUCCESS;
 }
 
 bool opal_sensor_read(uint32_t sensor, uint32_t *value)

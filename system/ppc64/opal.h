@@ -118,6 +118,14 @@ bool opal_pci_set_pe_all(uint64_t phb_id, uint64_t pe_number);
 bool opal_pci_map_dma_window(uint64_t phb_id, uint64_t pe_number, uint64_t table_addr, uint64_t table_size, uint64_t page_size);
 
 /**
+ * Reads or writes one of a processor chip's internal (SCOM) registers. The
+ * chips are identified by the IDs given in the device tree. Return false on
+ * failure.
+ */
+bool opal_xscom_read(uint32_t chip_id, uint64_t addr, uint64_t *value);
+bool opal_xscom_write(uint32_t chip_id, uint64_t addr, uint64_t value);
+
+/**
  * Reads one of the firmware's sensors, which are identified by the handles
  * given in the device tree. Returns false if the reading isn't available.
  * Temperatures are in degrees Celsius.

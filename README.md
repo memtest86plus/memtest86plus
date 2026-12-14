@@ -864,6 +864,10 @@ Tested and working:
   * A vector (VSX) kernel for test 5, using POWER8 instructions
   * The memory modules' temperatures, when there are as many memory
     temperature sensors with a reading as there are modules
+  * Reporting of corrected ECC errors, on POWER9 CPUs with directly attached
+    DDR4 memory (as in the Talos II and Blackbird), when ECC polling is
+    enabled. This has only been tested by setting the memory controller's
+    fault flag by hand, not with a real error
   * NUMA-aware testing, using the chips the device tree says the CPUs and
     memory belong to (in QEMU only: see below)
 
@@ -879,7 +883,9 @@ Not supported yet, or known limitations:
     only the firmware console is available
   * There is no display on add-in graphics cards
   * The first 64KB of memory (which holds the exception vectors) is not tested
-  * No ECC error reporting
+  * A corrected ECC error is reported with the position of the memory module
+    it was in, but not its address. Uncorrectable errors aren't reported.
+    There is no ECC error reporting on other CPUs
   * Guests of a hypervisor (pseries / PowerVM / KVM) are not supported
 
 ## Code Contributions
