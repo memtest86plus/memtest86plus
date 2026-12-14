@@ -199,5 +199,20 @@ memtest.debug: memtest_shared
 mt86plus: memtest_shared
 	$(OBJCOPY) --strip-all -R .comment $< $@
 
+# OpenPOWER machines have no boot sector to put a boot loader in. Their boot
+# loader, Petitboot, is part of the firmware, and looks on every disk it finds
+# for a boot loader configuration. So all a bootable image needs is the program
+# and a configuration file that names it. An ISO image does for a CD, for a USB
+# stick (written to the whole device), and for a BMC's virtual media.
+
+memtest.iso: mt86plus ../../grub/petitboot.cfg
+	@rm -rf iso
+	@mkdir -p iso/boot/grub
+	cp mt86plus iso/boot/mt86plus
+	cp ../../grub/petitboot.cfg iso/boot/grub/grub.cfg
+	xorrisofs -pad -R -J -volid MT86PLUS_PPC64LE -o ./memtest.iso ./iso
+
+iso: memtest.iso
+
 clean:
-	rm -rf boot system lib tests app memtest* mt86plus
+	rm -rf boot system lib tests app memtest* mt86plus iso *.iso
