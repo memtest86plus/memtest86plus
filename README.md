@@ -106,7 +106,36 @@ file for OpenPOWER machines that use the OPAL (skiboot) firmware, such as the
 Raptor Talos II and Blackbird. It can be loaded with `kexec` from the
 Petitboot shell or from Linux (`kexec -l mt86plus` followed by `kexec -e`),
 or started directly by the firmware (for example with QEMU:
-`qemu-system-ppc64 -M powernv9 -nographic -kernel mt86plus`). See
+`qemu-system-ppc64 -M powernv9 -nographic -kernel mt86plus`).
+
+Type `make iso` to build a `memtest.iso` image as well. These machines' boot
+loader, Petitboot, looks on every disk it finds for a boot loader
+configuration, and the image holds one that offers Memtest86+. Write the
+image to a USB stick (to the whole device, not to a partition), burn it to a
+CD, or attach it through the BMC's virtual media, and Memtest86+ will appear
+in the Petitboot menu. Petitboot treats the first entry as that disk's
+default, so it may start Memtest86+ by itself if the machine is left to boot
+with the disk attached.
+
+To add Memtest86+ to the Petitboot menu from a hard disk instead, copy
+`mt86plus` to the disk's boot partition and add a boot loader entry for it.
+On a distribution that uses Boot Loader Specification entries, that is a
+file such as `/boot/loader/entries/0-memtest86plus.conf` containing:
+
+```
+title Memtest86+
+version 0-memtest86plus
+linux /mt86plus
+```
+
+Some distributions write the entries out in full in the GRUB configuration
+when the machine's Petitboot is an old one, in which case the configuration
+has to be regenerated before the new entry appears (on Fedora, with
+`grub2-mkconfig -o /boot/grub2/grub.cfg`). Be aware that regenerating it may
+do more than add the entry: Fedora's tool also rewrites the kernel options
+in the other entries' files from the distribution's settings.
+
+See
 [PowerPC Support Status](#powerpc-ppc64le-support-status).
 
 ### To build a LoongArch64 64-bit image
