@@ -339,8 +339,60 @@ exception_common:
 	mr	r3, r31
 	bl	interrupt
 
-	// The handler never returns.
-0:	b	0b
+	// The handler only returns from an exception that it has dealt with,
+	// which is always one that saved its state in SRR0 and SRR1. Go back
+	// to the interrupted code, at the address the handler left in the
+	// saved SRR0. Once we start loading SRR0 and SRR1 another exception
+	// would lose them, so say that we can't recover from one.
+	mr	r1, r31
+	li	r0, 0
+	mtmsrd	r0, 1
+	ld	r0, CTX_SRR0(r1)
+	mtsrr0	r0
+	ld	r0, CTX_SRR1(r1)
+	mtsrr1	r0
+	ld	r0, CTX_LR(r1)
+	mtlr	r0
+	ld	r0, CTX_CTR(r1)
+	mtctr	r0
+	ld	r0, CTX_CR(r1)
+	mtcr	r0
+	ld	r0, CTX_XER(r1)
+	mtxer	r0
+	ld	r0,  CTX_R(0)(r1)
+	ld	r2,  CTX_R(2)(r1)
+	ld	r3,  CTX_R(3)(r1)
+	ld	r4,  CTX_R(4)(r1)
+	ld	r5,  CTX_R(5)(r1)
+	ld	r6,  CTX_R(6)(r1)
+	ld	r7,  CTX_R(7)(r1)
+	ld	r8,  CTX_R(8)(r1)
+	ld	r9,  CTX_R(9)(r1)
+	ld	r10, CTX_R(10)(r1)
+	ld	r11, CTX_R(11)(r1)
+	ld	r12, CTX_R(12)(r1)
+	ld	r13, CTX_R(13)(r1)
+	ld	r14, CTX_R(14)(r1)
+	ld	r15, CTX_R(15)(r1)
+	ld	r16, CTX_R(16)(r1)
+	ld	r17, CTX_R(17)(r1)
+	ld	r18, CTX_R(18)(r1)
+	ld	r19, CTX_R(19)(r1)
+	ld	r20, CTX_R(20)(r1)
+	ld	r21, CTX_R(21)(r1)
+	ld	r22, CTX_R(22)(r1)
+	ld	r23, CTX_R(23)(r1)
+	ld	r24, CTX_R(24)(r1)
+	ld	r25, CTX_R(25)(r1)
+	ld	r26, CTX_R(26)(r1)
+	ld	r27, CTX_R(27)(r1)
+	ld	r28, CTX_R(28)(r1)
+	ld	r29, CTX_R(29)(r1)
+	ld	r30, CTX_R(30)(r1)
+	ld	r31, CTX_R(31)(r1)
+	ld	r1,  CTX_R(1)(r1)
+	rfid
+	b	.
 
 // void call_on_stack(void (*fn)(void), void *stack_top)
 

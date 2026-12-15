@@ -302,6 +302,8 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
                 display_scrolled_message(41, "%s", "Parity error detected near this address");
             } else if (type == CECC_ERROR) {
                 display_scrolled_message(41, "%s%2i", "Correctable ECC Error - CH#", ecc_status.channel);
+            } else if (type == UECC_ERROR) {
+                display_scrolled_message(41, "%s", "Uncorrectable ECC Error");
             } else {
 #if TESTWORD_WIDTH > 32
                 display_scrolled_message(41, "%016x  %016x", good, bad);
@@ -387,6 +389,11 @@ void ecc_error()
 {
     common_err(CECC_ERROR, ecc_status.addr, 0, 0, false);
     error_update();
+}
+
+void uecc_error(uintptr_t addr)
+{
+    common_err(UECC_ERROR, addr, 0, 0, true);
 }
 
 #if REPORT_PARITY_ERRORS

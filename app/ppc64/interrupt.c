@@ -6,7 +6,8 @@
 // boot/ppc64/startup.S. That saves the interrupted context in a trap_regs
 // struct on the stack and calls interrupt(). We don't use interrupts on this
 // architecture (waiting CPUs poll), so every exception that gets here is
-// reported as fatal.
+// reported as fatal, except for a machine check that reports an uncorrectable
+// memory error, which is what we are here to find.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,6 +21,7 @@
 
 #include "config.h"
 #include "display.h"
+#include "error.h"
 
 #include "registers.h"
 
@@ -146,8 +148,31 @@ void install_exception_vectors(void)
     cache_sync_code_range((void *)VECTORS_START, (void *)VECTORS_END);
 }
 
+// If the exception is a machine check caused by reading memory that has an
+// uncorrectable error, reports the error and arranges to carry on after the
+// instruction that read it. The memory controller gives the CPU nothing for
+// the data, so the register the instruction was loading is left as it was.
+static bool handle_memory_error(struct trap_regs *trap_regs)
+{
+    if (trap_regs->vec != 0x200) {
+        return false;
+    }
+    // The interrupted code must have been in a state it can be returned to.
+    if ((trap_regs->srr1 & (SRR1_MC_LOADSTORE | MSR_RI)) != (SRR1_MC_LOADSTORE | MSR_RI)
+    ||  (trap_regs->dsisr & DSISR_MC_UE) == 0) {
+        return false;
+    }
+    uecc_error(trap_regs->dar);
+    trap_regs->srr0 += 4;
+    return true;
+}
+
 void interrupt(struct trap_regs *trap_regs)
 {
+    if (handle_memory_error(trap_regs)) {
+        return;
+    }
+
     // Don't wait for the error mutex: it may be held by a stopped CPU, or by
     // this very CPU if the interrupt was taken inside the error reporting path.
     // Never released: holding the UI lock keeps NUMA teams off the dump.
