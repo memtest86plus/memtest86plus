@@ -110,7 +110,7 @@ efi_boot:
 	movq	%rcx, %rdi		# the EFI image handle
 	movq	%rdx, %rsi		# the EFI system table pointer
 	movq	$0, %rdx		# the boot params pointer (0 = not yet allocated)
-	jmp	efi_handover
+	jmp	efi_start		# the PE loader maps .data writable, keep CR0.WP
 
 # The Linux 64-bit boot entry point.
 
@@ -131,14 +131,14 @@ startup64:
 	.org	0x210
 	.globl	efi_handover
 efi_handover:
-	andq	$~0xf, %rsp
-
 	# Disable write protection in case the boot loader has made the
 	# loaded image read-only (efi_setup writes to static data).
 	movq	%cr0, %rcx
 	andl	$~0x10000, %ecx
 	movq	%rcx, %cr0
 
+efi_start:
+	andq	$~0xf, %rsp
 	call	efi_setup
 
 	# Save the boot params pointer.
