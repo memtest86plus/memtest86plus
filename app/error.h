@@ -46,6 +46,13 @@ void data_error(testword_t *addr, testword_t good, testword_t bad, bool use_for_
  */
 void ecc_error();
 
+/**
+ * Adds an uncorrectable ECC error at the given address to the error reports.
+ * For architectures where the CPU is told about such an error when it reads
+ * the memory.
+ */
+void uecc_error(uintptr_t addr);
+
 #if REPORT_PARITY_ERRORS
 /**
  * Adds a parity error to the error reports.

@@ -913,8 +913,12 @@ Not supported yet, or known limitations:
   * There is no display on add-in graphics cards
   * The first 64KB of memory (which holds the exception vectors) is not tested
   * A corrected ECC error is reported with the position of the memory module
-    it was in, but not its address. Uncorrectable errors aren't reported.
-    There is no ECC error reporting on other CPUs
+    it was in, but not its address. There is no reporting of corrected
+    errors on other CPUs
+  * An uncorrectable memory error, which the CPU is told about by a machine
+    check when it reads the memory, is reported as an error at that address
+    and testing carries on. This has only been tested by treating another
+    exception as if it were one
   * Guests of a hypervisor (pseries / PowerVM / KVM) are not supported
 
 ## Code Contributions
