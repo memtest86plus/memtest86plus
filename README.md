@@ -96,6 +96,48 @@ directly by a 64-bit UEFI firmware (if named `mt86plus.efi`, or as
 `EFI/BOOT/BOOTAA64.EFI` on removable media). UEFI is the only supported boot
 method on this architecture.
 
+### To build a PowerPC 64-bit little-endian (ppc64le) image
+
+Change directory into the `build/ppc64le` directory and type `make`. When not
+building on a ppc64le host, the Makefile defaults to the
+`powerpc64le-linux-gnu-` cross toolchain; pass `CC=`, `LD=` and `OBJCOPY=`
+overrides if yours is named differently. The result is a `mt86plus` ELF image
+file for OpenPOWER machines that use the OPAL (skiboot) firmware, such as the
+Raptor Talos II and Blackbird. It can be loaded with `kexec` from the
+Petitboot shell or from Linux (`kexec -l mt86plus` followed by `kexec -e`),
+or started directly by the firmware (for example with QEMU:
+`qemu-system-ppc64 -M powernv9 -nographic -kernel mt86plus`).
+
+Type `make iso` to build a `memtest.iso` image as well. These machines' boot
+loader, Petitboot, looks on every disk it finds for a boot loader
+configuration, and the image holds one that offers Memtest86+. Write the
+image to a USB stick (to the whole device, not to a partition), burn it to a
+CD, or attach it through the BMC's virtual media, and Memtest86+ will appear
+in the Petitboot menu. Petitboot treats the first entry as that disk's
+default, so it may start Memtest86+ by itself if the machine is left to boot
+with the disk attached.
+
+To add Memtest86+ to the Petitboot menu from a hard disk instead, copy
+`mt86plus` to the disk's boot partition and add a boot loader entry for it.
+On a distribution that uses Boot Loader Specification entries, that is a
+file such as `/boot/loader/entries/0-memtest86plus.conf` containing:
+
+```
+title Memtest86+
+version 0-memtest86plus
+linux /mt86plus
+```
+
+Some distributions write the entries out in full in the GRUB configuration
+when the machine's Petitboot is an old one, in which case the configuration
+has to be regenerated before the new entry appears (on Fedora, with
+`grub2-mkconfig -o /boot/grub2/grub.cfg`). Be aware that regenerating it may
+do more than add the entry: Fedora's tool also rewrites the kernel options
+in the other entries' files from the distribution's settings.
+
+See
+[PowerPC Support Status](#powerpc-ppc64le-support-status).
+
 ### To build a LoongArch64 64-bit image
 
 #### x86-64 Linux environment
@@ -352,6 +394,9 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
     * single message scroll (only when scroll lock enabled)
   * Escape
     * exits the test and reboots the machine
+  * Ctrl-L (serial console only)
+    * clears and redraws the whole screen (useful after resizing the terminal,
+      or attaching to the console part way through a test)
 
 Note that testing is stalled when scroll lock is enabled and the scroll region
 is full.
@@ -818,6 +863,63 @@ Not supported yet, or known limitations:
 
   * No memory module (SPD), ECC or temperature information
   * Apple Silicon Macs cannot run Memtest86+ natively
+
+### PowerPC (ppc64le) Support Status
+
+PowerPC support is experimental. It targets OpenPOWER machines running the
+OPAL (skiboot) firmware in hypervisor mode. These machines have no UEFI or
+ACPI: the hardware is described by a device tree, and Memtest86+ uses OPAL
+firmware calls for its console, to start the other CPUs, and to reach PCI
+devices.
+
+Tested and working:
+
+  * QEMU virtual machines (`powernv9` machine), started directly by the
+    firmware with `-kernel`
+  * Raptor Blackbird (POWER9), loaded with `kexec` from the Petitboot shell
+    and from Linux. A pass over 64GB of memory takes about two hours on an
+    8 core CPU
+  * The firmware (OPAL) console, which is normally the BMC's serial console.
+    It is always enabled
+  * A display on the ASPEED AST2500 graphics device found on these machines'
+    motherboards (which may need to be enabled by a switch or jumper), and
+    on the QEMU `bochs-display` device
+  * USB keyboards on XHCI controllers (and on EHCI and OHCI controllers in
+    QEMU)
+  * Memory module (SPD) information, on machines whose firmware puts the
+    modules' SPD data in the device tree
+  * The CPU temperature (the hottest core), and the memory bandwidth
+    measurement
+  * A vector (VSX) kernel for test 5, using POWER8 instructions
+  * The memory modules' temperatures, when there are as many memory
+    temperature sensors with a reading as there are modules
+  * Reporting of corrected ECC errors, on POWER9 CPUs with directly attached
+    DDR4 memory (as in the Talos II and Blackbird), when ECC polling is
+    enabled. This has only been tested by setting the memory controller's
+    fault flag by hand, not with a real error
+  * NUMA-aware testing, using the chips the device tree says the CPUs and
+    memory belong to (in QEMU only: see below)
+
+Not tested yet:
+
+  * Machines other than the Blackbird, and POWER10 CPUs
+  * Real machines with more than one CPU socket. NUMA-aware testing has only
+    been run in QEMU
+
+Not supported yet, or known limitations:
+
+  * The display and USB keyboards need a POWER9 or later CPU. On older CPUs
+    only the firmware console is available
+  * There is no display on add-in graphics cards
+  * The first 64KB of memory (which holds the exception vectors) is not tested
+  * A corrected ECC error is reported with the position of the memory module
+    it was in, but not its address. There is no reporting of corrected
+    errors on other CPUs
+  * An uncorrectable memory error, which the CPU is told about by a machine
+    check when it reads the memory, is reported as an error at that address
+    and testing carries on. This has only been tested by treating another
+    exception as if it were one
+  * Guests of a hypervisor (pseries / PowerVM / KVM) are not supported
 
 ## Code Contributions
 

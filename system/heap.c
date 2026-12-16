@@ -141,6 +141,10 @@ void heap_init(void)
 #elif defined(__loongarch_lp64)
     uintptr_t low_memory_heap = PAGE_C(256, MB);
     uintptr_t heap_limit = PAGE_C(4,GB);
+#elif defined(__powerpc64__)
+    // PCI devices can only be given access to the first 2GB of RAM.
+    uintptr_t low_memory_heap = PAGE_C(256, MB);
+    uintptr_t heap_limit = PAGE_C(2,GB);
 #elif defined(__aarch64__)
     // RAM may start well above 0, so make the heap limits relative to the
     // start of RAM. If RAM starts below 3GB, keep the heap below an absolute
@@ -190,7 +194,7 @@ void heap_init(void)
         }
     }
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__powerpc64__)
     // There is no low-memory addressing constraint on this architecture, so
     // if no segment small enough for the low-memory heap was found (RAM is
     // typically one big contiguous region), just use the high-memory heap.

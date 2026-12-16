@@ -53,6 +53,8 @@
 #define SLOG_ARCH   "la64"
 #elif defined(__aarch64__)
 #define SLOG_ARCH   "arm64"
+#elif defined(__powerpc64__)
+#define SLOG_ARCH   "ppc64le"
 #endif
 
 //------------------------------------------------------------------------------

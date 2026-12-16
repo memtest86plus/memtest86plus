@@ -263,7 +263,7 @@ static void run_at(uintptr_t addr, int my_cpu)
             memcpy((void *)(addr + locals_offset), (void *)(_start + locals_offset), LOCALS_SIZE);
             locals_offset += AP_STACK_SIZE;
         }
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__powerpc64__)
         // Make the copied code visible to instruction fetch.
         cache_sync_code_range((void *)addr, (void *)(addr + (_stacks - _start)));
 #endif
@@ -278,6 +278,10 @@ static void run_at(uintptr_t addr, int my_cpu)
 #elif defined(__aarch64__)
     // Discard any instructions speculatively fetched before the I-cache invalidation.
     __asm__ __volatile__("isb");
+    ((void (*)(void))new_start_addr)();
+#elif defined(__powerpc64__)
+    // Discard any instructions fetched before the I-cache invalidation.
+    __asm__ __volatile__("isync");
     ((void (*)(void))new_start_addr)();
 #else
     ((void (*)(void))new_start_addr)(); // Formerly a non-portable construct: goto *new_start_addr;
@@ -298,7 +302,7 @@ static void relocate_to(uintptr_t addr)
         memset((void *)(addr + locals_offset), 0, LOCALS_SIZE);
         locals_offset += AP_STACK_SIZE;
     }
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__powerpc64__)
     // Make the copied code visible to instruction fetch.
     cache_sync_code_range((void *)addr, (void *)(addr + (_stacks - _start)));
 #endif
@@ -311,6 +315,10 @@ static void relocate_to(uintptr_t addr)
 #elif defined(__aarch64__)
     // Discard any instructions speculatively fetched before the I-cache invalidation.
     __asm__ __volatile__("isb");
+    ((void (*)(void))new_start_addr)();
+#elif defined(__powerpc64__)
+    // Discard any instructions fetched before the I-cache invalidation.
+    __asm__ __volatile__("isync");
     ((void (*)(void))new_start_addr)();
 #else
     ((void (*)(void))new_start_addr)();
@@ -344,6 +352,7 @@ static bool set_load_addr(uintptr_t *load_addr, size_t program_size, uintptr_t l
         uintptr_t try_start = pm_map[i].start << PAGE_SHIFT;
         uintptr_t try_limit = pm_map[i].end   << PAGE_SHIFT;
         if (try_start < lower_limit) try_start = lower_limit;
+        try_start = (try_start + (LOAD_ADDR_ALIGN - 1)) & ~(uintptr_t)(LOAD_ADDR_ALIGN - 1);
         if (try_start >= upper_limit) break;
         // The whole image, stacks included, must stay below the limit: the other copy tests the memory above it.
         if (program_size > upper_limit - try_start) continue;

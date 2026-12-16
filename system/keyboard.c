@@ -376,12 +376,18 @@ void keyboard_init(void)
     if (keyboard_types == KT_NONE) {
         // No command line option was found, so set the default according to
         // how we were booted.
+#if defined(__powerpc64__)
+        // There is no legacy keyboard controller or BIOS keyboard emulation
+        // on this architecture.
+        keyboard_types = KT_USB|KT_LEGACY;
+#else
         const boot_params_t *boot_params = (boot_params_t *)boot_params_addr;
         if (boot_params->efi_info.loader_signature != 0) {
             keyboard_types = KT_USB|KT_LEGACY;
         } else {
             keyboard_types = KT_LEGACY;
         }
+#endif
     }
     if (keyboard_types & KT_USB) {
         find_usb_keyboards(keyboard_types == KT_USB);

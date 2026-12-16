@@ -116,6 +116,17 @@ uintptr_t pci_alloc_mmio(int bus, int dev, int func, int bar_reg, uintptr_t size
 bool platform_usb_controller(int index, uintptr_t *base_addr);
 #endif
 
+#if defined(__powerpc64__)
+/** Makes the memory region described by a memory BAR accessible, and allows the device to
+ *  access RAM. Returns the CPU address of the region, which is not the address in the BAR,
+ *  or 0 on failure. */
+uintptr_t pci_prepare_device(int bus, int dev, int func, int bar_reg);
+
+/** Resets a device, and everything else behind the same host bridge, then restores their
+ *  configuration. Returns true on success. */
+bool pci_reset_slot(int bus, int dev, int func);
+#endif
+
 /**
  * Basic LPC Functions
  */

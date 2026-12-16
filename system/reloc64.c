@@ -36,6 +36,8 @@
 #define R_LARCH_RELATIVE   3
 #define R_AARCH64_NONE     0
 #define R_AARCH64_RELATIVE 1027
+#define R_PPC64_NONE       0
+#define R_PPC64_RELATIVE   22
 
 //------------------------------------------------------------------------------
 // Types
@@ -96,6 +98,16 @@ static inline Elf64_Addr __attribute__ ((unused)) get_load_address(void)
         :
         : "memory"
     );
+#elif defined(__powerpc64__)
+    // The startup code has set up the TOC pointer (r2) for the copy of the
+    // program we are running, so a TOC-relative address is the run-time one.
+    __asm__ __volatile__ (
+        "addis %0, 2, _start@toc@ha \n\t"
+        "addi  %0, %0, _start@toc@l"
+        : "=b" (addr)
+        :
+        : "memory"
+    );
 #endif
     return addr;
 }
@@ -143,6 +155,25 @@ static inline Elf64_Addr __attribute__ ((unused)) get_dynamic_section_offset(voi
         : "memory"
     );
     offs -= start_addr;
+#elif defined(__powerpc64__)
+    // As on AArch64, compute the link-time offset of _DYNAMIC as its distance
+    // from _start (the program is linked at address 0).
+    Elf64_Addr start_addr;
+    __asm__ __volatile__ (
+        "addis %0, 2, _DYNAMIC@toc@ha \n\t"
+        "addi  %0, %0, _DYNAMIC@toc@l"
+        : "=b" (offs)
+        :
+        : "memory"
+    );
+    __asm__ __volatile__ (
+        "addis %0, 2, _start@toc@ha \n\t"
+        "addi  %0, %0, _start@toc@l"
+        : "=b" (start_addr)
+        :
+        : "memory"
+    );
+    offs -= start_addr;
 #endif
     return offs;
 }
@@ -179,7 +210,8 @@ static void do_relocation(Elf64_Addr load_addr, Elf64_Addr load_offs, const Elf6
     Elf64_Addr *target_addr = (Elf64_Addr *)(load_addr + rel->r_offset);
     if ((ELF64_R_TYPE(rel->r_info) == R_X86_64_RELATIVE) ||
         (ELF64_R_TYPE(rel->r_info) == R_LARCH_RELATIVE)  ||
-        (ELF64_R_TYPE(rel->r_info) == R_AARCH64_RELATIVE)) {
+        (ELF64_R_TYPE(rel->r_info) == R_AARCH64_RELATIVE) ||
+        (ELF64_R_TYPE(rel->r_info) == R_PPC64_RELATIVE)) {
         if (load_offs == load_addr) {
             *target_addr = load_addr + rel->r_addend;
         } else {

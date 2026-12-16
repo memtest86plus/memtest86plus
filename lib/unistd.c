@@ -34,6 +34,8 @@ void usleep(unsigned int usec)
             );
 #elif defined(__aarch64__)
             __asm__ __volatile__ ("yield");
+#elif defined(__powerpc64__)
+            __asm__ __volatile__ ("or 1,1,1; or 2,2,2");
 #endif
         } while ((get_tsc() - t0) < cycles);
     } else {

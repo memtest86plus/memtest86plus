@@ -1045,6 +1045,12 @@ void config_init(void)
 
     power_save = POWER_SAVE_HIGH;
 
+#if defined(__powerpc64__)
+    // There is no screen on this architecture, so use the firmware console
+    // even if no console option is given.
+    enable_tty = true;
+#endif
+
     const boot_params_t *boot_params = (boot_params_t *)boot_params_addr;
 
     uintptr_t cmd_line_addr = get_cmd_line_ptr(boot_params);

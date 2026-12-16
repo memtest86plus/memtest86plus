@@ -740,6 +740,21 @@ static void reset_usb_controller(hci_info_t *hci)
     }
 #endif
 
+#if defined(__powerpc64__)
+    // On this architecture a BAR holds a PCI bus address, not a CPU address,
+    // and a device can't access RAM until its host bridge has been told to
+    // let it.
+    if (!in_io_space) {
+        base_addr = pci_prepare_device(bus, dev, func, bar);
+        if (base_addr == 0) {
+            print_usb_info("Found %s controller %04x:%04x, but could not set up access to it",
+                           hci_name[controller_type], (uintptr_t)vendor_id, (uintptr_t)device_id);
+            hci->type = NOT_HCI;  // mark this controller as unusable
+            return;
+        }
+    }
+#endif
+
     // Restore access to the device and set the bus master flag in case the BIOS hasn't.
     pci_config_write16(bus, dev, func, 0x04, pci_command | (in_io_space ? 0x0005 : 0x0006));
 
@@ -822,6 +837,15 @@ static void reset_usb_controller(hci_info_t *hci)
       default:
         break;
     }
+#if defined(__powerpc64__)
+    // A controller that was in use when Linux started us with kexec can be left in a state
+    // that it won't come out of when told to halt and reset (seen with a TI TUSB7340). The
+    // firmware can reset the whole device for us.
+    if (!success && controller_type == XHCI && pci_reset_slot(bus, dev, func)) {
+        print_usb_info(" Controller did not respond, so its slot was reset");
+        success = xhci_reset(base_addr);
+    }
+#endif
     if (!success) {
         hci->type = NOT_HCI;  // mark this controller as unusable
     }

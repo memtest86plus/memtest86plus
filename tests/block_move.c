@@ -284,6 +284,45 @@ int test_block_move(int my_cpu, int iterations)
                     :: "r" (p), "r" (pm), "r" (half_length)
                     : "x0", "x1", "x2", "x3", "memory", "cc"
                 );
+#elif defined(__powerpc64__)
+                __asm__ __volatile__ (
+
+                    // Move first half to second half
+                    "addi  9, %0, -8        \n\t"   // Source, p (start point)
+                    "addi  10, %1, -8       \n\t"   // Destination, pm (mid point)
+                    "mtctr %2               \n\t"   // Length, half_length (size of a half in words)
+                    "0:                     \n\t"
+                    "ldu   11, 8(9)         \n\t"
+                    "stdu  11, 8(10)        \n\t"
+                    "bdnz  0b               \n\t"
+
+                    // Move the second half, less the last 64 bytes, to the first half, offset plus 64 bytes
+                    "addi  9, %1, -8        \n\t"   // Source, pm (mid point)
+                    "addi  10, %0, 56       \n\t"   // Destination, p (start point) plus 64 bytes
+                    "addi  11, %2, -8       \n\t"   // Length, half_length minus 8 words (64 bytes)
+                    "cmpdi 11, 0            \n\t"
+                    "beq   3f               \n\t"   // Nothing to move for a 16 or 17 word chunk
+                    "mtctr 11               \n\t"
+                    "1:                     \n\t"
+                    "ldu   11, 8(9)         \n\t"
+                    "stdu  11, 8(10)        \n\t"
+                    "bdnz  1b               \n\t"
+                    "3:                     \n\t"
+
+                    // Move the last 8 words (64 bytes) of the second half to the start of the first half
+                    "addi  10, %0, -8       \n\t"   // Destination, p (start point)
+                                                    // Source, the 8 words of the second half left over by the last loop
+                    "li    11, 8            \n\t"
+                    "mtctr 11               \n\t"
+                    "2:                     \n\t"
+                    "ldu   11, 8(9)         \n\t"
+                    "stdu  11, 8(10)        \n\t"
+                    "bdnz  2b               \n\t"
+
+                    // "b" keeps the inputs out of r0, which addi would read as zero.
+                    :: "b" (p), "b" (pm), "b" (half_length)
+                    : "r9", "r10", "r11", "ctr", "cr0", "memory"
+                );
 #endif
                 do_tick(my_cpu);
                 BAILOUT;

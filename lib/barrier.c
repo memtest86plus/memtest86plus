@@ -62,6 +62,8 @@ void barrier_spin_wait(barrier_t *barrier)
             );
 #elif defined(__aarch64__)
             __asm__ __volatile__ ("yield");
+#elif defined(__powerpc64__)
+            __asm__ __volatile__ ("or 1,1,1; or 2,2,2");
 #endif
         }
         return;
@@ -131,6 +133,17 @@ void barrier_halt_wait(barrier_t *barrier)
         while (__atomic_load_n(i_am_blocked, __ATOMIC_ACQUIRE)) {
             __asm__ __volatile__ ("wfe" ::: "memory");
         }
+        goto end;
+    }
+#elif defined(__powerpc64__)
+    // There is no interrupt-driven wakeup on this architecture (external
+    // interrupts are never enabled), so poll the flag at low SMT priority.
+    if (__sync_sub_and_fetch(&barrier->count, 1) != 0) {
+        volatile bool *i_am_blocked = &waiting_flags[my_cpu].flag;
+        while (__atomic_load_n(i_am_blocked, __ATOMIC_ACQUIRE)) {
+            __asm__ __volatile__ ("or 1,1,1" ::: "memory");
+        }
+        __asm__ __volatile__ ("or 2,2,2");
         goto end;
     }
 #endif

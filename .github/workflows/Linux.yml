@@ -21,7 +21,7 @@ jobs:
       matrix:
         compiler: [gcc]
         os: [ubuntu-22.04, ubuntu-24.04]
-        arch: [i586, x86_64, la64, aarch64]
+        arch: [i586, x86_64, la64, aarch64, ppc64le]
 
     steps:
       - uses: actions/checkout@v7
@@ -34,6 +34,9 @@ jobs:
           sudo apt-get install build-essential gcc-multilib clang libc6-dev-i386-cross dosfstools mtools xorriso -y
           if [ ${{ matrix.arch }} == 'aarch64' ]; then
             sudo apt-get install gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu -y
+          fi
+          if [ ${{ matrix.arch }} == 'ppc64le' ]; then
+            sudo apt-get install gcc-powerpc64le-linux-gnu binutils-powerpc64le-linux-gnu -y
           fi
           if [ ${{ matrix.arch }} == 'la64' ]; then
             sudo mkdir /opt/LoongArch_Toolchains -p; cd /opt/LoongArch_Toolchains
@@ -55,6 +58,8 @@ jobs:
             cd build/loongarch64
           elif [ ${{ matrix.arch }} == 'aarch64' ]; then
             cd build/aarch64
+          elif [ ${{ matrix.arch }} == 'ppc64le' ]; then
+            cd build/ppc64le
           fi
           make clean
 
@@ -76,6 +81,11 @@ jobs:
           elif [ ${{ matrix.arch }} == 'aarch64' ]; then
             cd build/aarch64
             make -j 2 CC=aarch64-linux-gnu-gcc LD=aarch64-linux-gnu-ld OBJCOPY=aarch64-linux-gnu-objcopy iso
+            exit 0
+          elif [ ${{ matrix.arch }} == 'ppc64le' ]; then
+            # The image is a plain ELF file: there is no ISO image for this architecture.
+            cd build/ppc64le
+            make -j 2 CC=powerpc64le-linux-gnu-gcc LD=powerpc64le-linux-gnu-ld OBJCOPY=powerpc64le-linux-gnu-objcopy
             exit 0
           fi
           make -j 2 CC="${{matrix.compiler}}" iso
