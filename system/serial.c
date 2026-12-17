@@ -9,19 +9,20 @@
 #include "string.h"
 #include "serial.h"
 #include "unistd.h"
+#include "vmem.h"
 
 #include "config.h"
 #include "display.h"
 
 #ifdef __loongarch_lp64
-#include "vmem.h"
 #include <larchintrin.h>
 #endif
 
 #ifdef __aarch64__
 #include "mmio.h"
-#include "vmem.h"
 #endif
+
+#define MMIO_UART_SPAN  0x20    // highest register offset we access, rounded up
 
 static struct serial_port console_serial;
 
@@ -126,7 +127,7 @@ void tty_init(void)
     console_serial.base_addr    = map_region(tty_address, 0x1000, false);
     console_serial.is_pl011     = tty_pl011;
 #else
-    console_serial.base_addr    = tty_address;
+    console_serial.base_addr    = map_region(tty_address, MMIO_UART_SPAN, false);
 #endif
     console_serial.baudrate     = tty_baud_rate;
     console_serial.parity       = SERIAL_DEFAULT_PARITY;
