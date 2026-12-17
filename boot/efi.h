@@ -44,12 +44,15 @@
 /**
  * EFI_MEMORY_TYPE values.
  */
+#define EFI_RESERVED_TYPE       0
 #define EFI_LOADER_CODE         1
 #define EFI_LOADER_DATA         2
 #define EFI_BOOT_SERVICES_CODE  3
 #define EFI_BOOT_SERVICES_DATA  4
 #define EFI_CONVENTIONAL_MEMORY 7
 #define EFI_ACPI_RECLAIM_MEMORY 9
+#define EFI_MEMORY_MAPPED_IO    11
+#define EFI_MEMORY_MAPPED_IO_PORT_SPACE 12
 
 /**
  * EFI_RESET_TYPE values.

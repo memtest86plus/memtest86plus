@@ -5,7 +5,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "boot.h"
+#include "bootparams.h"
+#include "efi.h"
+
 #include "io.h"
+#include "memsize.h"
 #include "string.h"
 #include "serial.h"
 #include "unistd.h"
@@ -29,6 +34,42 @@ static struct serial_port console_serial;
 //------------------------------------------------------------------------------
 // Private Functions
 //------------------------------------------------------------------------------
+
+// Only accept an MMIO address on a range marked as reserved, MMIO or not listed (EFI only).
+static bool mmio_addr_is_device(uintptr_t addr)
+{
+    const boot_params_t *boot_params = (boot_params_t *)boot_params_addr;
+    const efi_info_t *efi_info = &boot_params->efi_info;
+
+    if (efi_info->loader_signature != EFI32_LOADER_SIGNATURE && efi_info->loader_signature != EFI64_LOADER_SIGNATURE) {
+        return true;
+    }
+
+    uintptr_t map_addr = efi_info->mem_map;
+#if (ARCH_BITS == 64)
+    map_addr |= (uintptr_t)efi_info->mem_map_hi << 32;
+#endif
+    size_t map_size  = efi_info->mem_map_size;
+    size_t desc_size = efi_info->mem_desc_size;
+
+    map_addr = map_region(map_addr, map_size, true);
+    if (map_addr == 0 || desc_size < sizeof(efi_memory_desc_t)) {
+        return false;
+    }
+    for (size_t offset = 0; offset + desc_size <= map_size; offset += desc_size) {
+        const efi_memory_desc_t *desc = (const efi_memory_desc_t *)(map_addr + offset);
+        if (desc->type == EFI_RESERVED_TYPE || desc->type == EFI_MEMORY_MAPPED_IO
+                                            || desc->type == EFI_MEMORY_MAPPED_IO_PORT_SPACE) {
+            continue;
+        }
+        uint64_t start = desc->phys_addr;
+        uint64_t end   = start + (desc->num_pages << PAGE_SHIFT);
+        if ((uint64_t)addr + MMIO_UART_SPAN > start && addr < end) {
+            return false;
+        }
+    }
+    return true;
+}
 
 static void serial_write_reg(struct serial_port *port, uint16_t reg, uint8_t val)
 {
@@ -112,6 +153,12 @@ static void tty_goto(int y, int x)
 void tty_init(void)
 {
     if (!enable_tty && !enable_tty_log) {
+        return;
+    }
+
+    if (tty_address > 0xFFFF && !mmio_addr_is_device(tty_address)) {
+        enable_tty = false;
+        enable_tty_log = false;
         return;
     }
 
