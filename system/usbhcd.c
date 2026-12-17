@@ -1078,6 +1078,10 @@ bool find_attached_usb_keyboards(const usb_hcd_t *hcd, const usb_hub_t *hub, int
     }
 
     if (is_hub) {
+        // The USB specification allows 5 hubs in a chain at most. A device can't make us recurse any deeper.
+        if (hub->level >= 5) {
+            return false;
+        }
         usb_hub_t new_hub;
         usb_ep_t  ep1;
         if (!build_hub_info(hcd, hub, port_num, &ep0, &new_hub, &ep1)) {
