@@ -665,6 +665,34 @@ static void issue_normal_trb(ep_tr_t *ep_tr, const void *buffer, uint32_t dir, s
 // Driver Methods
 //------------------------------------------------------------------------------
 
+// Cancels any pending transfer on an endpoint and recovers it from the Halted state. A TRB left on the ring
+// after a failure may still point to the caller's buffer, and a halted endpoint ignores further requests.
+static bool reset_ep(const usb_hcd_t *hcd, const usb_ep_t *ep, int ep_id)
+{
+    workspace_t *ws = (workspace_t *)hcd->ws;
+    ep_tr_t *ep_tr = (ep_tr_t *)ep->driver_data;
+
+    xhci_trb_t event;
+
+    // Stop then reset the endpoint. One of the two completes with a context state
+    // error depending on whether the endpoint was Running or Halted - ignore that.
+    enqueue_xhci_command(ws, XHCI_TRB_STOP_ENDPOINT | ep_id << 16 | ep->device_id << 24, 0, 0);
+    ring_host_controller_doorbell(ws->db_regs);
+    (void)wait_for_xhci_event(ws, XHCI_TRB_COMMAND_COMPLETE, 1000*MILLISEC, &event);
+
+    enqueue_xhci_command(ws, XHCI_TRB_RESET_ENDPOINT | ep_id << 16 | ep->device_id << 24, 0, 0);
+    ring_host_controller_doorbell(ws->db_regs);
+    (void)wait_for_xhci_event(ws, XHCI_TRB_COMMAND_COMPLETE, 1000*MILLISEC, &event);
+
+    // Re-sync the controller's dequeue pointer (and cycle state) with our enqueue state.
+    uint32_t cycle = ep_tr->enqueue_state / EP_TR_SIZE;
+    uint32_t index = ep_tr->enqueue_state % EP_TR_SIZE;
+    uint64_t dequeue_ptr = (uintptr_t)&ep_tr->tr[index] | cycle;
+    enqueue_xhci_command(ws, XHCI_TRB_SET_TR_DEQUEUE | ep_id << 16 | ep->device_id << 24, dequeue_ptr, 0);
+    ring_host_controller_doorbell(ws->db_regs);
+    return (wait_for_xhci_event(ws, XHCI_TRB_COMMAND_COMPLETE, 1000*MILLISEC, &event) == XHCI_EVENT_CC_SUCCESS);
+}
+
 static bool setup_request(const usb_hcd_t *hcd, const usb_ep_t *ep, const usb_setup_pkt_t *setup_pkt)
 {
     workspace_t *ws = (workspace_t *)hcd->ws;
@@ -676,7 +704,11 @@ static bool setup_request(const usb_hcd_t *hcd, const usb_ep_t *ep, const usb_se
     issue_setup_stage_trb(ep_tr, setup_pkt);
     issue_status_stage_trb(ep_tr, XHCI_TRB_DIR_IN);
     ring_device_doorbell(ws->db_regs, ep->device_id, 1);
-    return (wait_for_ep_transfer_event(ws, ep->device_id, 1, 5000*MILLISEC, &event) == XHCI_EVENT_CC_SUCCESS);
+    if (wait_for_ep_transfer_event(ws, ep->device_id, 1, 5000*MILLISEC, &event) == XHCI_EVENT_CC_SUCCESS) {
+        return true;
+    }
+    (void)reset_ep(hcd, ep, 1);
+    return false;
 }
 
 static bool get_data_request(const usb_hcd_t *hcd, const usb_ep_t *ep, const usb_setup_pkt_t *setup_pkt,
@@ -692,7 +724,11 @@ static bool get_data_request(const usb_hcd_t *hcd, const usb_ep_t *ep, const usb
     issue_data_stage_trb(ep_tr, buffer, XHCI_TRB_DIR_IN, length);
     issue_status_stage_trb(ep_tr, XHCI_TRB_DIR_OUT);
     ring_device_doorbell(ws->db_regs, ep->device_id, 1);
-    return (wait_for_ep_transfer_event(ws, ep->device_id, 1, 5000*MILLISEC, &event) == XHCI_EVENT_CC_SUCCESS);
+    if (wait_for_ep_transfer_event(ws, ep->device_id, 1, 5000*MILLISEC, &event) == XHCI_EVENT_CC_SUCCESS) {
+        return true;
+    }
+    (void)reset_ep(hcd, ep, 1);
+    return false;
 }
 
 static bool reset_root_hub_port(const usb_hcd_t *hcd, int port_num)
@@ -1062,33 +1098,11 @@ static bool bulk_transfer(const usb_hcd_t *hcd, const usb_ep_t *ep, void *buffer
     if (cc == XHCI_EVENT_CC_SUCCESS) return true;
 
     // A short packet is a valid completion for IN transfers (device sent less than requested).
-    return !is_out && cc == XHCI_EVENT_CC_SHORT_PACKET;
-}
+    if (!is_out && cc == XHCI_EVENT_CC_SHORT_PACKET) return true;
 
-static bool reset_bulk_ep(const usb_hcd_t *hcd, const usb_ep_t *ep, int ep_id)
-{
-    workspace_t *ws = (workspace_t *)hcd->ws;
-    ep_tr_t *ep_tr = (ep_tr_t *)ep->driver_data;
-
-    xhci_trb_t event;
-
-    // Stop then reset the endpoint. One of the two completes with a context state
-    // error depending on whether the endpoint was Running or Halted - ignore that.
-    enqueue_xhci_command(ws, XHCI_TRB_STOP_ENDPOINT | ep_id << 16 | ep->device_id << 24, 0, 0);
-    ring_host_controller_doorbell(ws->db_regs);
-    (void)wait_for_xhci_event(ws, XHCI_TRB_COMMAND_COMPLETE, 1000*MILLISEC, &event);
-
-    enqueue_xhci_command(ws, XHCI_TRB_RESET_ENDPOINT | ep_id << 16 | ep->device_id << 24, 0, 0);
-    ring_host_controller_doorbell(ws->db_regs);
-    (void)wait_for_xhci_event(ws, XHCI_TRB_COMMAND_COMPLETE, 1000*MILLISEC, &event);
-
-    // Re-sync the controller's dequeue pointer (and cycle state) with our enqueue state.
-    uint32_t cycle = ep_tr->enqueue_state / EP_TR_SIZE;
-    uint32_t index = ep_tr->enqueue_state % EP_TR_SIZE;
-    uint64_t dequeue_ptr = (uintptr_t)&ep_tr->tr[index] | cycle;
-    enqueue_xhci_command(ws, XHCI_TRB_SET_TR_DEQUEUE | ep_id << 16 | ep->device_id << 24, dequeue_ptr, 0);
-    ring_host_controller_doorbell(ws->db_regs);
-    return (wait_for_xhci_event(ws, XHCI_TRB_COMMAND_COMPLETE, 1000*MILLISEC, &event) == XHCI_EVENT_CC_SUCCESS);
+    // Cancel the transfer: a TRB left on the ring after a timeout still points to the caller's buffer.
+    (void)reset_ep(hcd, ep, ep_id);
+    return false;
 }
 
 static int identify_keyboard(workspace_t *ws, int slot_id, int ep_id)
@@ -1282,7 +1296,7 @@ static const hcd_methods_t methods = {
     .rearm_keyboards     = rearm_keyboards,
     .configure_bulk_ep   = configure_bulk_ep,
     .bulk_transfer       = bulk_transfer,
-    .reset_bulk_ep       = reset_bulk_ep,
+    .reset_bulk_ep       = reset_ep,
     .scan_for_msd        = scan_for_msd,
     .release_msd         = release_msd
 };
