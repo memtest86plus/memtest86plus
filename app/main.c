@@ -76,7 +76,7 @@
 #define LOW_LOAD_LIMIT      low_load_limit
 #define HIGH_LOAD_LIMIT     high_load_limit
 #else
-#define LOW_LOAD_LIMIT      SIZE_C(4,MB)  // must be a multiple of the page size
+#define LOW_LOAD_LIMIT      low_load_limit
 
 #define HIGH_LOAD_LIMIT     (VM_PINNED_SIZE << PAGE_SHIFT)
 #endif
@@ -89,6 +89,10 @@
 // be read by all active CPUs.
 
 static volatile int     init_state = 0;
+
+#if !defined(__aarch64__)
+static uintptr_t        low_load_limit = SIZE_C(4,MB);  // must be a multiple of the page size
+#endif
 
 static uintptr_t        low_load_addr;
 static uintptr_t        high_load_addr;
@@ -331,7 +335,7 @@ static bool addr_range_is_usable(uintptr_t start, size_t size)
     return false;
 }
 
-static bool set_load_addr(uintptr_t *load_addr, size_t program_size, uintptr_t lower_limit, uintptr_t upper_limit)
+static bool find_load_addr(uintptr_t *load_addr, size_t program_size, uintptr_t lower_limit, uintptr_t upper_limit)
 {
     uintptr_t current_start = (uintptr_t)_start;
     if (current_start >= lower_limit && (current_start + program_size) <= upper_limit
@@ -353,7 +357,14 @@ static bool set_load_addr(uintptr_t *load_addr, size_t program_size, uintptr_t l
         *load_addr = try_start;
         return true;
     }
+    return false;
+}
 
+static bool set_load_addr(uintptr_t *load_addr, size_t program_size, uintptr_t lower_limit, uintptr_t upper_limit)
+{
+    if (find_load_addr(load_addr, program_size, lower_limit, upper_limit)) {
+        return true;
+    }
     enable_trace = true;
     trace(0, "Insufficient free space in range 0x%x to 0x%x", lower_limit, upper_limit - 1);
     return false;
@@ -478,6 +489,13 @@ static void global_init(void)
 
     // Stack slots are indexed by CPU number, and the barriers touch the slot of every available CPU.
     size_t program_size = (_stacks - _start) + BSP_STACK_SIZE + (num_available_cpus - 1) * AP_STACK_SIZE;
+
+#if defined(__i386__) || defined(__x86_64__)
+    // No room above 4MB: split at 1MB instead.
+    if (!find_load_addr(&high_load_addr, program_size, LOW_LOAD_LIMIT, HIGH_LOAD_LIMIT)) {
+        low_load_limit = SIZE_C(1,MB);
+    }
+#endif
 
     bool load_addr_ok = set_load_addr(& low_load_addr, program_size,         0x1000,  LOW_LOAD_LIMIT)
                      && set_load_addr(&high_load_addr, program_size, LOW_LOAD_LIMIT, HIGH_LOAD_LIMIT);

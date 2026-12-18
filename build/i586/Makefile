@@ -209,6 +209,13 @@ mt86plus: memtest_shared.bin boot/x86/header.o ldscripts/memtest_efi.lds
 memtest.mbr: memtest_shared.bin boot/x86/mbr.o ldscripts/memtest_mbr.lds
 	$(LD) -T ldscripts/memtest_mbr.lds boot/x86/mbr.o -b binary memtest_shared.bin -o memtest.mbr
 
+# MS-DOS executable: the real-mode loader stub (boot/x86/dos.S) followed by mt86plus.
+
+mt86plus.exe: mt86plus boot/x86/dos.o ldscripts/memtest_dos.lds
+	$(LD) -T ldscripts/memtest_dos.lds boot/x86/dos.o -b binary mt86plus -o mt86plus.exe
+
+dos: mt86plus.exe
+
 floppy.img: mt86plus
 	dd if=/dev/zero of=floppy.img bs=1474560 count=1
 	dd if=mt86plus of=floppy.img bs=1474560 conv=notrunc
@@ -231,7 +238,7 @@ memtest.iso: memtest.mbr floppy.img esp.img
 iso: memtest.iso
 
 clean:
-	rm -rf boot system lib tests app *.img *.iso memtest* mt86plus iso grub-*
+	rm -rf boot system lib tests app *.img *.iso memtest* mt86plus mt86plus.exe iso grub-*
 
 # grub-memtest.iso uses GRUB as an intermediate bootloader to allow Memtest86+
 # to be started with the native USB keyboard drivers either enabled or disabled,

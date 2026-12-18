@@ -976,6 +976,12 @@ static void determine_cpu_model(void)
       default:
         // Unknown processor - make a guess at the family.
         switch (cpuid_info.version.family) {
+          case 3:
+            cpu_model = "386-class CPU";
+            break;
+          case 4:
+            cpu_model = "486-class CPU (unknown)";
+            break;
           case 5:
             cpu_model = "586-class CPU (unknown)";
             break;
