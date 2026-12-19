@@ -114,6 +114,10 @@ extern uint32_t	ap_startup_addr;
 
 extern uint8_t	ap_trampoline_end[];
 
+#if defined(__aarch64__)
+extern uint8_t	ap_spin_entry[];
+#endif
+
 extern uint8_t	_stacks[];
 
 /* Calls fn with the stack pointer set to stack_top (16-byte aligned), then returns on the caller's stack. */

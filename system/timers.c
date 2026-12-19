@@ -147,11 +147,24 @@ static void correct_tsc(void)
 
     // Use the PMU cycle counter to measure the actual CPU clock frequency
     // over a 50ms interval. This is only used for display purposes.
+    if (!pmuv3_present()) {
+        // Without PMUv3 (e.g. Apple Silicon), time a chain of dependent ADDs,
+        // which run at one per cycle (blocks of 100 hide the loop overhead).
+        uint64_t x = 0, num_adds = 20000000;
+        uint64_t start, end;
+        __asm__ __volatile__ ("isb; mrs %0, cntvct_el0" : "=r" (start));
+        for (uint64_t i = 0; i < num_adds / 100; i++) {
+            __asm__ __volatile__ (".rept 100\n\tadd %0, %0, #1\n\t.endr" : "+r" (x));
+        }
+        __asm__ __volatile__ ("isb; mrs %0, cntvct_el0" : "=r" (end));
+        cpu_clk_mhz = (end > start) ? num_adds * timer_freq / ((end - start) * 1000000) : 0;
+        return;
+    }
     uint64_t num_millisec = 50;
 
     write_sysreg(read_sysreg(pmcr_el0) | 0x5, pmcr_el0);    // enable, reset cycle counter
     write_sysreg(UINT64_C(1) << 31, pmcntenset_el0);        // enable the cycle counter
-    write_sysreg(0, pmccfiltr_el0);                         // count cycles at EL1
+    write_sysreg(UINT64_C(1) << 27, pmccfiltr_el0);         // count cycles at EL1, and at EL2 (NSH)
     __asm__ __volatile__ ("isb");
 
     uint64_t expected_ticks, current_ticks;

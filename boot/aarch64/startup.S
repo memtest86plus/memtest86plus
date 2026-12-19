@@ -5,6 +5,9 @@
 // tables, drops from EL2 to EL1 if necessary, sets up the exception vectors
 // and stacks, completes relocation, and finally calls the main application.
 //
+// On CPUs where HCR_EL2.E2H is RES1 (e.g. Apple Silicon) we stay at EL2 with
+// VHE: *_el1 register accesses then go to EL2, so the rest runs unchanged.
+//
 // The BSP is entered from the UEFI firmware at efi_boot with the MMU on
 // (using the firmware page tables) at either EL2 or EL1. The APs are
 // entered via PSCI CPU_ON at startup64 with the MMU off, again at either
@@ -26,6 +29,7 @@
 #define MAIR_VALUE	0x4400FF	// idx0 = Normal WB WA, idx1 = Device-nGnRnE,
 					// idx2 = Normal non-cacheable
 #define HCR_VALUE	0x30080000000	// RW=1 (EL1 is AArch64), API=1 APK=1 (no PAuth traps)
+#define HCR_VHE_VALUE	0x30488000000	// HCR_VALUE plus E2H=1 and TGE=1 (run at EL2&0 with VHE)
 #define CPTR_VALUE	0x33FF		// RES1 bits, no FP/SIMD traps
 #define SPSR_EL1H_MASKED 0x3C5		// EL1h, all interrupt sources masked
 
@@ -89,6 +93,30 @@ efi_boot:
 	mov	x0, xzr			// the BSP is CPU 0
 	b	startup64
 
+// The entry point for AP boot via a device tree spin-table (MMU off, no CPU
+// number in x0): find it by MPIDR in cpu_num_to_apic_id[], or park.
+
+	.globl	ap_spin_entry
+ap_spin_entry:
+	msr	daifset, #0xF
+	mrs	x1, mpidr_el1
+	mov_q	x2, 0xFF00FFFFFF	// MPIDR_AFFINITY_MASK
+	and	x1, x1, x2
+	adrp	x2, cpu_num_to_apic_id
+	add	x2, x2, :lo12:cpu_num_to_apic_id
+	adrp	x3, num_available_cpus
+	ldr	w3, [x3, :lo12:num_available_cpus]
+	mov	x0, #1
+1:	cmp	x0, x3
+	b.hs	3f
+	ldr	x4, [x2, x0, lsl #3]
+	cmp	x4, x1
+	b.eq	startup64
+	add	x0, x0, #1
+	b	1b
+3:	wfe
+	b	3b
+
 // The entry point for AP boot (via PSCI CPU_ON with the MMU off, CPU number
 // in x0) and for the BSP after EFI setup (with the MMU on, using either the
 // firmware page tables at EL1 or the firmware EL2 translation regime)
@@ -149,12 +177,14 @@ el2_entry:
 
 	// If the firmware runs EL2 with VHE (HCR_EL2.E2H set), startup64's
 	// *_el1 writes went to the EL2 registers (EL2 MMU now off), so clear
-	// E2H and redo them
+	// E2H and redo them. If E2H is RES1 and stays set, stay at EL2
 	mrs	x0, hcr_el2
 	tbz	x0, #34, 1f		// HCR_EL2.E2H
 	mov_q	x0, HCR_VALUE		// clears E2H
 	msr	hcr_el2, x0
 	isb
+	mrs	x0, hcr_el2
+	tbnz	x0, #34, vhe_entry	// E2H is RES1: run at EL2 with VHE
 	mov	x0, x19
 	b	startup64
 1:
@@ -183,6 +213,20 @@ el2_entry:
 	msr	spsr_el2, x0
 	isb
 	eret
+
+vhe_entry:
+	// Stay at EL2 with E2H=1 and TGE=1. startup64 set the EL2 registers
+	// via their *_el1 aliases, so only the MMU and caches remain
+	mov_q	x0, HCR_VHE_VALUE
+	msr	hcr_el2, x0
+	isb
+	tlbi	vmalle1			// EL2&0 regime, as {E2H,TGE} = {1,1}
+	dsb	nsh
+	isb
+	mov_q	x0, SCTLR_VALUE		// SCTLR_EL2 (VHE layout matches SCTLR_EL1)
+	msr	sctlr_el1, x0
+	isb
+	b	el1_entry		// continue as if at EL1
 
 el1_entry:
 	msr	tpidr_el1, x19		// save our CPU number

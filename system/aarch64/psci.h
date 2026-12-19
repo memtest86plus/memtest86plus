@@ -11,6 +11,7 @@
   // Copyright (C) 2026 Sam Demeulemeester.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // PSCI function IDs
@@ -27,7 +28,14 @@
 #define PSCI_RET_ALREADY_ON     -4
 
 /**
- * Makes a PSCI firmware call using the conduit indicated by the ACPI FADT
+ * Returns true if the firmware describes PSCI, either in the ACPI FADT or,
+ * when there is no ACPI, in the device tree /psci node
+ */
+bool psci_available(void);
+
+/**
+ * Makes a PSCI firmware call using the conduit given by the ACPI FADT or the
+ * device tree. Returns PSCI_RET_NOT_SUPPORTED if neither describes one
  */
 int64_t psci_call(uint64_t fn, uint64_t arg0, uint64_t arg1, uint64_t arg2);
 
