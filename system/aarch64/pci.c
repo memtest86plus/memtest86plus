@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "acpi.h"
+#include "fdt.h"
 
 #include "memsize.h"
 #include "mmio.h"
@@ -274,10 +275,133 @@ static const uintptr_t x1e80100_usb_bases[] = {
     // 0x0a200000,  // usb_2
 };
 
+// Apple Silicon: the USB-C ports are DWC3 controllers from the device tree.
+// Their DMA goes through DARTs (Apple IOMMUs), which we put in bypass mode.
+
+#define DART_PARAMS1                    0x0000
+#define DART_PARAMS1_PAGE_SHIFT(p)      (((p) >> 24) & 0xF)
+#define DART_PARAMS2                    0x0004
+#define DART_PARAMS2_BYPASS_SUPPORT     (1u << 0)
+
+// apple,t8103-dart (M1 family), untested
+#define DART_T8020_NUM_STREAMS          16
+#define DART_T8020_STREAMS_ENABLE       0x00FC
+#define DART_T8020_TCR(sid)             (0x0100 + 4 * (sid))
+#define DART_T8020_TCR_BYPASS           ((1u << 8) | (1u << 12))    // BYPASS_DART | BYPASS_DAPF
+
+// apple,t8110-dart (M2 family)
+#define DART_T8110_PARAMS4              0x000C
+#define DART_T8110_PARAMS4_NUM_SIDS(p)  ((p) & 0x1FF)
+#define DART_T8110_ENABLE_STREAMS       0x0C00
+#define DART_T8110_TCR(sid)             (0x1000 + 4 * (sid))
+#define DART_T8110_TCR_BYPASS           ((1u << 1) | (1u << 2))     // BYPASS_DART | BYPASS_DAPF
+
+#define DWC3_GCTL                       0xC110
+#define DWC3_GCTL_PRTCAPDIR_MASK        (3u << 12)
+#define DWC3_GCTL_PRTCAPDIR_HOST        (1u << 12)
+
+typedef enum { DART_T8020, DART_T8110 } dart_type_t;
+
+static bool dart_enable_bypass(dart_type_t type, const fdt_device_t *dart, uint32_t sid)
+{
+    uint32_t tcr_reg    = (type == DART_T8110) ? DART_T8110_TCR(sid) : DART_T8020_TCR(sid);
+    uint32_t tcr_bypass = (type == DART_T8110) ? DART_T8110_TCR_BYPASS : DART_T8020_TCR_BYPASS;
+    uint32_t enable_reg = (type == DART_T8110) ? DART_T8110_ENABLE_STREAMS + 4 * (sid / 32)
+                                               : DART_T8020_STREAMS_ENABLE;
+
+    if (dart->size < 0x4000 || sid >= 256) {
+        return false;
+    }
+    uintptr_t base = map_region(dart->addr, dart->size, false);
+    if (base == 0) {
+        return false;
+    }
+
+    // Check this is a DART that supports bypass, and that the stream exists.
+    uint32_t params1 = mmio_read32((uint32_t *)(base + DART_PARAMS1));
+    uint32_t params2 = mmio_read32((uint32_t *)(base + DART_PARAMS2));
+    uint32_t page_shift = DART_PARAMS1_PAGE_SHIFT(params1);
+    if ((page_shift != 12 && page_shift != 14) || !(params2 & DART_PARAMS2_BYPASS_SUPPORT)) {
+        return false;
+    }
+    uint32_t num_sids = DART_T8020_NUM_STREAMS;
+    if (type == DART_T8110) {
+        num_sids = DART_T8110_PARAMS4_NUM_SIDS(mmio_read32((uint32_t *)(base + DART_T8110_PARAMS4)));
+    }
+    if (sid >= num_sids) {
+        return false;
+    }
+
+    uint32_t enabled = mmio_read32((uint32_t *)(base + enable_reg));
+    mmio_write32((uint32_t *)(base + enable_reg), enabled | (1u << (sid % 32)));
+
+    // Bypass, with translation disabled. A locked DART ignores the write.
+    mmio_write32((uint32_t *)(base + tcr_reg), tcr_bypass);
+    return mmio_read32((uint32_t *)(base + tcr_reg)) == tcr_bypass;
+}
+
+static bool apple_usb_setup_dma(const fdt_device_t *usb)
+{
+    if (usb->iommus == NULL) {
+        return true;
+    }
+    if (usb->iommus_len == 0 || (usb->iommus_len % 8) != 0) {
+        return false;   // only <phandle stream-id> entries are supported
+    }
+    for (uint32_t offset = 0; offset < usb->iommus_len; offset += 8) {
+        uint32_t phandle = fdt_read_be32(usb->iommus + offset);
+        uint32_t sid     = fdt_read_be32(usb->iommus + offset + 4);
+        fdt_device_t dart;
+        dart_type_t type;
+        if (fdt_find_device_by_phandle("apple,t8110-dart", phandle, &dart)) {
+            type = DART_T8110;
+        } else if (fdt_find_device_by_phandle("apple,t8103-dart", phandle, &dart)) {
+            type = DART_T8020;
+        } else {
+            return false;
+        }
+        if (dart.iommu_cells != 1 || !dart_enable_bypass(type, &dart, sid)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool apple_usb_controller(int index, uintptr_t *base_addr)
+{
+    fdt_device_t usb;
+
+    // Skip controllers whose DMA can't be set up, without ending the list.
+    for (int i = 0; fdt_find_device("apple,t8103-dwc3", i, &usb); i++) {
+        if (usb.size < DWC3_GCTL + 4 || !apple_usb_setup_dma(&usb)) {
+            continue;
+        }
+        if (index-- > 0) {
+            continue;
+        }
+        uintptr_t regs = map_region(usb.addr, usb.size, false);
+        if (regs == 0) {
+            return false;
+        }
+        // The core should already be in host mode; make sure of it.
+        uint32_t gctl = mmio_read32((uint32_t *)(regs + DWC3_GCTL));
+        if ((gctl & DWC3_GCTL_PRTCAPDIR_MASK) != DWC3_GCTL_PRTCAPDIR_HOST) {
+            mmio_write32((uint32_t *)(regs + DWC3_GCTL),
+                         (gctl & ~DWC3_GCTL_PRTCAPDIR_MASK) | DWC3_GCTL_PRTCAPDIR_HOST);
+        }
+        *base_addr = usb.addr;
+        return true;
+    }
+    return false;
+}
+
 bool platform_usb_controller(int index, uintptr_t *base_addr)
 {
     uint64_t midr = read_sysreg(midr_el1);
 
+    if (MIDR_IMPLEMENTER(midr) == 0x61) {
+        return apple_usb_controller(index, base_addr);
+    }
     if (MIDR_IMPLEMENTER(midr) != 0x51 || MIDR_PART_NUM(midr) != 0x001) {
         return false;
     }

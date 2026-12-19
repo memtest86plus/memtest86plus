@@ -22,6 +22,7 @@
 #if defined(__aarch64__)
 #include "registers.h"
 #include "cache.h"
+#include "fdt.h"
 #include "psci.h"
 #endif
 
@@ -375,7 +376,12 @@ static apic_register_t   *apic = NULL;
 static uint32_t          cpu_num_to_proximity_domain_idx[MAX_CPUS];
 #endif
 
+#if defined(__aarch64__)
+// Not static: ap_spin_entry (startup.S) reads it to find its CPU number.
+cpu_apic_id_t            cpu_num_to_apic_id[MAX_CPUS];
+#else
 static cpu_apic_id_t     cpu_num_to_apic_id[MAX_CPUS];
+#endif
 
 #if defined(__aarch64__)
 // Each CPU's ACPI Processor UID, which SRAT GICC affinity entries use instead of the MPIDR.
@@ -383,6 +389,10 @@ static uint32_t          cpu_num_to_acpi_uid[MAX_CPUS];
 
 // UID 0 is valid, so assignment is tracked separately.
 static bool              cpu_num_to_uid_assigned[MAX_CPUS];
+
+// Each CPU's spin-table release address (device tree "cpu-release-addr"),
+// or 0 if the CPU is started with PSCI CPU_ON.
+static uint64_t          cpu_num_to_release_addr[MAX_CPUS];
 #endif
 
 // Domain index 0 is valid, so assignment is tracked separately to detect conflicting affinities.
@@ -769,6 +779,90 @@ static void verify_bsp_is_cpu0(void)
     }
     // If the BSP wasn't listed at all, this drops the CPU that was in slot 0.
     cpu_num_to_apic_id[0] = bsp_apic_id;
+}
+#endif
+
+#if defined(__aarch64__)
+typedef struct {
+    uint64_t    bsp_mpidr;
+    bool        bsp_listed;
+} fdt_cpu_scan_t;
+
+static void add_fdt_cpu(uint64_t mpidr, fdt_cpu_enable_t enable_method, uint64_t release_addr, void *ctx)
+{
+    fdt_cpu_scan_t *scan = (fdt_cpu_scan_t *)ctx;
+
+    mpidr &= MPIDR_AFFINITY_MASK;
+
+    if (mpidr == scan->bsp_mpidr) {
+        scan->bsp_listed = true;
+        return;
+    }
+    if (apic_id_already_listed(mpidr, num_available_cpus)) {
+        return;
+    }
+
+    // Only list the CPUs we know how to start.
+    if (enable_method == FDT_CPU_ENABLE_SPIN_TABLE) {
+        if (release_addr == 0 || (release_addr & 7) != 0) {
+            return;
+        }
+    } else {
+        // A missing enable-method is tolerated if the tree describes PSCI.
+        if (!psci_available()) {
+            return;
+        }
+        release_addr = 0;
+    }
+
+    if (num_available_cpus < MAX_CPUS) {
+        cpu_num_to_apic_id[num_available_cpus] = mpidr;
+        cpu_num_to_release_addr[num_available_cpus] = release_addr;
+        num_available_cpus++;
+    }
+}
+
+// Used when there is no ACPI MADT: lists the CPUs from the device tree.
+static bool find_cpus_in_fdt(void)
+{
+    if (fdt_config.fdt_addr == 0) {
+        return false;
+    }
+
+    fdt_cpu_scan_t scan;
+    scan.bsp_mpidr  = read_sysreg(mpidr_el1) & MPIDR_AFFINITY_MASK;
+    scan.bsp_listed = false;
+
+    cpu_num_to_apic_id[0] = scan.bsp_mpidr;
+    cpu_num_to_release_addr[0] = 0;
+
+    if (fdt_for_each_cpu(add_fdt_cpu, &scan) < 0 || !scan.bsp_listed) {
+        // A malformed tree, or one that doesn't describe the CPU we are
+        // running on, can't be trusted to describe the other CPUs.
+        num_available_cpus = 1;
+        return false;
+    }
+    return true;
+}
+
+// Releases a CPU parked by the firmware in a spin-table loop: it polls its
+// release address (maybe with the MMU off) and jumps to the value written.
+static bool spin_table_release(uint64_t release_addr)
+{
+    // The release address is normally in firmware-reserved memory, outside
+    // our page tables: map it as Normal memory, then clean it to the PoC.
+    volatile uint64_t *release = (volatile uint64_t *)map_region(release_addr, sizeof(uint64_t), true);
+    if (release == NULL) {
+        return false;
+    }
+
+    *release = (uintptr_t)ap_spin_entry;
+
+    __asm__ __volatile__ ("dsb ishst" ::: "memory");
+    __asm__ __volatile__ ("dc civac, %0" : : "r" (release) : "memory");
+    __asm__ __volatile__ ("dsb sy; sev" ::: "memory");
+
+    return true;
 }
 #endif
 
@@ -1223,6 +1317,11 @@ static bool start_cpu(int cpu_num)
 #elif defined(__aarch64__)
 static bool start_cpu(int cpu_num)
 {
+    // A spin-table CPU enters ap_spin_entry, which looks up its CPU number.
+    if (cpu_num_to_release_addr[cpu_num] != 0) {
+        return spin_table_release(cpu_num_to_release_addr[cpu_num]);
+    }
+
     // The AP enters startup64 with the MMU off and its CPU number in x0.
     int64_t status = psci_cpu_on(cpu_num_to_apic_id[cpu_num], (uintptr_t)ap_startup_addr, cpu_num);
 
@@ -1318,6 +1417,11 @@ void smp_init(bool smp_enable)
     for (int i = 0; i < (int)(ARRAY_SIZE(cpu_num_to_apic_id)); i++) {
         cpu_num_to_apic_id[i] = 0;
     }
+#if defined(__aarch64__)
+    for (int i = 0; i < (int)(ARRAY_SIZE(cpu_num_to_release_addr)); i++) {
+        cpu_num_to_release_addr[i] = 0;
+    }
+#endif
 #if defined(__aarch64__) && VMEM_MAX_CONTEXTS > 1
     for (int i = 0; i < (int)(ARRAY_SIZE(cpu_num_to_acpi_uid)); i++) {
         cpu_num_to_acpi_uid[i] = 0;
@@ -1369,6 +1473,13 @@ void smp_init(bool smp_enable)
         }
         if (apic != NULL || apic_x2apic) {
             verify_bsp_is_cpu0();
+        }
+#elif defined(__aarch64__)
+        if (!find_cpus_in_madt()) {
+            num_available_cpus = 1;     // drop a partial CPU list
+            if (acpi_config.rsdp_addr == 0) {
+                (void)find_cpus_in_fdt();
+            }
         }
 #else
         find_cpus_in_madt();

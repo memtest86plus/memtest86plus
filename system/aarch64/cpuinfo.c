@@ -122,14 +122,20 @@ static inline void copy_block(uintptr_t src, uintptr_t dst, uintptr_t wlen)
 
 static void pmu_cycle_counter_enable(void)
 {
+    if (!pmuv3_present()) {
+        return;
+    }
     write_sysreg(read_sysreg(pmcr_el0) | 0x5, pmcr_el0);    // enable, reset cycle counter
     write_sysreg(UINT64_C(1) << 31, pmcntenset_el0);        // enable the cycle counter
-    write_sysreg(0, pmccfiltr_el0);                         // count cycles at EL1
+    write_sysreg(UINT64_C(1) << 27, pmccfiltr_el0);         // count cycles at EL1, and at EL2 (NSH)
     __asm__ __volatile__ ("isb");
 }
 
 static void pmu_cycle_counter_disable(void)
 {
+    if (!pmuv3_present()) {
+        return;
+    }
     write_sysreg(read_sysreg(pmcr_el0) & ~UINT64_C(1), pmcr_el0);
 }
 
@@ -162,14 +168,16 @@ static uint32_t memspeed(uintptr_t src, uint32_t len, int iter)
     // Prime the cache
     copy_block(src, dst, wlen);
 
-    // Copy these bytes
-    uint64_t start_cycles = read_sysreg(pmccntr_el0);
+    // Copy these bytes. The cycle count is only used to detect a clamped
+    // core clock, so that check is skipped without PMUv3.
+    bool has_pmu = pmuv3_present();
+    uint64_t start_cycles = has_pmu ? read_sysreg(pmccntr_el0) : 0;
     start_time = get_tsc();
     for (i = 0; i < iter; i++) {
         copy_block(src, dst, wlen);
     }
     end_time = get_tsc();
-    uint64_t cycles = read_sysreg(pmccntr_el0) - start_cycles;
+    uint64_t cycles = has_pmu ? read_sysreg(pmccntr_el0) - start_cycles : 0;
     if ((end_time - start_time) > overhead) {
         run_time_clk = (end_time - start_time) - overhead;
     } else {
@@ -178,7 +186,7 @@ static uint32_t memspeed(uintptr_t src, uint32_t len, int iter)
 
     // Suppress results when cycles roughly match timer ticks,
     // indicating Snapdragon X core clock clamped near 19.2MHz under load
-    if (cpu_clk_mhz > 0 && cycles < 4 * run_time_clk) {
+    if (has_pmu && cpu_clk_mhz > 0 && cycles < 4 * run_time_clk) {
         return 0;
     }
 

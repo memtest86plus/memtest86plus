@@ -15,6 +15,14 @@
  */
 void hwctrl_init(void);
 
+#if defined(__aarch64__)
+/**
+ * Stops a firmware-armed watchdog described in the device tree (currently
+ * Apple's) before it resets the machine. Call after fdt_init().
+ */
+void hwctrl_disable_watchdog(void);
+#endif
+
 /**
  * Reboots the machine.
  */
