@@ -12,6 +12,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "boot.h"
+
 #include "cache.h"
 #include "hwctrl.h"
 #include "keyboard.h"
@@ -22,6 +24,7 @@
 #include "config.h"
 #include "display.h"
 #include "error.h"
+#include "test.h"
 
 #include "registers.h"
 
@@ -148,6 +151,76 @@ void install_exception_vectors(void)
     cache_sync_code_range((void *)VECTORS_START, (void *)VECTORS_END);
 }
 
+// Returns true if the given address is in the memory that the calling CPU
+// currently has mapped for testing.
+static bool is_under_test(uintptr_t addr)
+{
+    int context = test_context_index();
+    for (int i = 0; i < vm_map_size[context]; i++) {
+        if (addr >= (uintptr_t)vm_map[context][i].start
+        &&  addr <  (uintptr_t)(vm_map[context][i].end + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Arranges to carry on after the interrupted instruction. An instruction
+// that takes an exception changes nothing, so if it is a load that also
+// updates its base register, that update is made here. Without it, a loop
+// that steps through memory with such loads would read the same address
+// again on every remaining iteration.
+static void skip_instruction(struct trap_regs *trap_regs)
+{
+    uint32_t insn = *(const uint32_t *)trap_regs->srr0;
+
+    int opcode = insn >> 26;
+    int ra     = (insn >> 16) & 0x1F;
+    int rb     = (insn >> 11) & 0x1F;
+
+    bool     update = false;
+    uint64_t offset = 0;
+
+    switch (opcode) {
+      case 33:  // lwzu
+      case 35:  // lbzu
+      case 41:  // lhzu
+      case 43:  // lhau
+      case 49:  // lfsu
+      case 51:  // lfdu
+        update = true;
+        offset = (int16_t)insn;
+        break;
+      case 58:  // ld, ldu, lwa
+        update = (insn & 0x3) == 1;
+        offset = (int16_t)(insn & 0xFFFC);
+        break;
+      case 31:
+        switch ((insn >> 1) & 0x3FF) {
+          case 53:  // ldux
+          case 55:  // lwzux
+          case 119: // lbzux
+          case 311: // lhzux
+          case 373: // lwaux
+          case 375: // lhaux
+          case 567: // lfsux
+          case 631: // lfdux
+            update = true;
+            offset = trap_regs->r[rb];
+            break;
+          default:
+            break;
+        }
+        break;
+      default:
+        break;
+    }
+    if (update) {
+        trap_regs->r[ra] += offset;
+    }
+    trap_regs->srr0 += 4;
+}
+
 // If the exception is a machine check caused by reading memory that has an
 // uncorrectable error, reports the error and arranges to carry on after the
 // instruction that read it. The memory controller gives the CPU nothing for
@@ -162,8 +235,19 @@ static bool handle_memory_error(struct trap_regs *trap_regs)
     ||  (trap_regs->dsisr & DSISR_MC_UE) == 0) {
         return false;
     }
+    // It must also have been our own code, not the firmware's, which runs
+    // with its own idea of what the registers hold.
+    if (trap_regs->srr0 < (uintptr_t)_start || trap_regs->srr0 >= (uintptr_t)_end) {
+        return false;
+    }
+    // Only carry on from an error in the memory being tested. An error
+    // anywhere else has corrupted the program's own data, and may have been
+    // found while this CPU held the locks that reporting it needs.
+    if (!is_under_test(trap_regs->dar)) {
+        return false;
+    }
     uecc_error(trap_regs->dar);
-    trap_regs->srr0 += 4;
+    skip_instruction(trap_regs);
     return true;
 }
 
