@@ -23,7 +23,7 @@
 // Constants
 //------------------------------------------------------------------------------
 
-#define LOGO_WIDTH          640         // pixels, halved on a small screen
+#define LOGO_WIDTH          800         // pixels, halved on a small screen
 
 #define VERSION_COLOUR      0x8f8f8f
 #define STATUS_COLOUR       0xbfbfbf
