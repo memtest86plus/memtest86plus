@@ -211,6 +211,7 @@ static int parse_dmi(uint16_t numstructs)
                 dmi_slot_info_t *si = &dmi_slot_info[dmi_num_slots++];
                 uint64_t size_kb = memdev_size_kb(mdev);
                 si->size_mb = (mdev->size == 0) ? 0 : (size_kb >= 1024) ? size_kb / 1024 : DMI_SLOT_SIZE_UNKNOWN;
+                si->form    = mdev->form;
                 copy_dmi_string(si->locator, sizeof(si->locator), &mdev->header, mdev->dev_locator);
                 copy_dmi_string(si->bank,    sizeof(si->bank),    &mdev->header, mdev->bank_locator);
                 copy_dmi_string(si->serial,  sizeof(si->serial),  &mdev->header, mdev->serialnum);

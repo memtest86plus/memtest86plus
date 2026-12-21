@@ -23,6 +23,13 @@
 bool result_page_available(void);
 
 /**
+ * Returns true if the result page is shown automatically at the end of a pass:
+ * available, and every populated socket holds a DIMM (no SODIMM, no soldered
+ * memory).
+ */
+bool result_page_auto(void);
+
+/**
  * Shows the result page. Returns false if it is not available.
  */
 bool result_page_show(void);
@@ -45,6 +52,7 @@ void result_page_hide(void);
 #else
 
 static inline bool result_page_available(void) { return false; }
+static inline bool result_page_auto(void) { return false; }
 static inline bool result_page_show(void) { return false; }
 static inline bool result_page_shown(void) { return false; }
 static inline void result_page_refresh(void) {}

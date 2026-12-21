@@ -616,7 +616,8 @@ void display_pass_result(bool pass)
         return;
     }
     restore_big_status();
-    if (result_page_show()) {
+    // Not after the first (reduced) pass, and on desktop DIMMs only.
+    if (pass_num >= 2 && result_page_auto() && result_page_show()) {
         big_status_displayed = true;
     } else {
         display_big_status(pass);
@@ -701,7 +702,8 @@ static void handle_input(void)
         return;
     } else if (big_status_displayed) {
         restore_big_status();
-        enable_big_status = false;
+        // A banner shown before the first automatic page doesn't cancel it.
+        enable_big_status = pass_num < 2 && result_page_auto();
         return;
     } else if (result_page_shown()) {
         result_page_hide();

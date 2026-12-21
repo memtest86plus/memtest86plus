@@ -721,6 +721,18 @@ bool result_page_available(void)
     return !enable_trace && !enable_tty && screen_can_hold();
 }
 
+bool result_page_auto(void)
+{
+    int num_dimms = 0;
+
+    for (int i = 0; i < dmi_num_slots; i++) {
+        if (dmi_slot_info[i].size_mb == 0) continue;
+        if (dmi_slot_info[i].form != DMI_FORM_DIMM) return false;
+        num_dimms++;
+    }
+    return num_dimms > 0 && result_page_available();
+}
+
 bool result_page_show(void)
 {
     if (shown) {

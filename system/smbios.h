@@ -198,9 +198,11 @@ extern int dmi_num_memory_devices;
  */
 
 #define DMI_SLOT_SIZE_UNKNOWN   UINT32_MAX
+#define DMI_FORM_DIMM           0x09
 
 typedef struct {
     uint32_t    size_mb;        // 0 = empty socket
+    uint8_t     form;
     char        locator[32];
     char        bank[32];
     char        serial[20];
