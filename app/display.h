@@ -60,6 +60,7 @@
 
 #define ROW_FOOTER      (SCREEN_HEIGHT - 1)
 #define COL_FOOTER_MSG  58
+#define FOOTER_KEYS     ROW_FOOTER, 0, ROW_FOOTER, COL_FOOTER_MSG - 1
 
 // Origin and size of the pop-up window.
 #define POP_R           3
@@ -99,6 +100,7 @@ typedef struct {
     screen_colour_t footer_background;
     screen_colour_t footer_foreground;
     screen_colour_t popup_background;
+    screen_colour_t popup_foreground;
 } screen_palette_t;
 
 // Prints at (row, col), then clears what is left of the previous text up to last_col.

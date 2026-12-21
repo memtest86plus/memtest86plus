@@ -69,7 +69,8 @@ static const screen_palette_t palettes[2] = {
         .title_foreground  = BLACK,
         .footer_background = WHITE,
         .footer_foreground = BLUE,
-        .popup_background  = BLACK
+        .popup_background  = BLACK,
+        .popup_foreground  = WHITE
     },
     {
         .background        = BLACK,
@@ -78,7 +79,8 @@ static const screen_palette_t palettes[2] = {
         .title_foreground  = BLACK,
         .footer_background = WHITE,
         .footer_foreground = BLACK,
-        .popup_background  = WHITE
+        .popup_background  = WHITE,
+        .popup_foreground  = BLACK
     }
 };
 
@@ -228,10 +230,10 @@ void display_init(void)
     set_background_colour(palette.footer_background);
     clear_screen_region(ROW_FOOTER, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
     if (result_page_available()) {
-        prints(ROW_FOOTER, 0, " <ESC> Exit <F1> Settings <F2> DIMMs <Space> Scroll Lock");
+        prints(ROW_FOOTER, 0, " <ESC> Exit <F1> Settings <F2> DIMMs <Space> Scroll lock");
         scroll_lock_col = 52;
     } else {
-        prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Settings  <Space> Scroll Lock");
+        prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Settings  <Space> Scroll lock");
     }
     display_footer_version();
 
