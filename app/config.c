@@ -51,6 +51,8 @@
 
 #define SEL_AREA    (SEL_W * SEL_H)
 
+#define START_DELAY 5
+
 //------------------------------------------------------------------------------
 // Private Variables
 //------------------------------------------------------------------------------
@@ -1167,8 +1169,16 @@ void initial_config(void)
         smp_enabled = false;
     }
     if (pause_at_start) {
+        char countdown[] = "Starting in 0.0s...";
         bool got_key = false;
-        for (int i = 0; i < 3000 && !got_key; i++) {
+        for (int i = 0; i < START_DELAY * 1000 && !got_key; i++) {
+            if (i % 100 == 0) {
+                int tenths = START_DELAY * 10 - i / 100;
+                countdown[12] = '0' + tenths / 10;
+                countdown[14] = '0' + tenths % 10;
+                prints(ROW_MESSAGE_T + 6, (SCREEN_WIDTH - strlen(countdown)) / 2, countdown);
+                splash_status(countdown);
+            }
             usleep(1000);
             switch (get_key()) {
               case ESC:
@@ -1185,7 +1195,7 @@ void initial_config(void)
               case '2':
                 smp_enabled = !smp_enabled;
                 display_initial_notice();
-                i = 0;
+                i = -1;
                 break;
               case ' ':
                 toggle_scroll_lock();
