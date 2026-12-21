@@ -87,6 +87,11 @@ void memctrl_decode_init(void);
 bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc);
 
 /**
+ * Returns true if the decoder passed its checks and attributes addresses.
+ */
+bool memctrl_decode_on(void);
+
+/**
  * Returns a short decoder status, e.g. "on" or "IMC/SPD mismatch".
  */
 const char *memctrl_decode_status(void);

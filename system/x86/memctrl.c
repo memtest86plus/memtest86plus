@@ -339,6 +339,11 @@ bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc)
     return true;
 }
 
+bool memctrl_decode_on(void)
+{
+    return decode_state == DECODE_OK;
+}
+
 const char *memctrl_decode_status(void)
 {
     switch (decode_state) {

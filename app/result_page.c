@@ -36,6 +36,7 @@
 #define PCB_OK          0x1d6b38
 #define PCB_FAIL        0xa31d1d
 #define PCB_SUSPECT     0x80520a
+#define PCB_UNKNOWN     0x4d6278
 #define HATCH_FAIL      0x6e1010
 #define CHIP            0x141414
 #define CHIP_EDGE       0x2c2c2c
@@ -61,7 +62,7 @@
 // Types
 //------------------------------------------------------------------------------
 
-typedef enum { SLOT_EMPTY, SLOT_OK, SLOT_FAIL, SLOT_SUSPECT } slot_state_t;
+typedef enum { SLOT_EMPTY, SLOT_OK, SLOT_FAIL, SLOT_SUSPECT, SLOT_UNKNOWN } slot_state_t;
 
 typedef struct {
     int8_t          dmi;                    // dmi_slot_info[] index, -1 = none
@@ -218,7 +219,8 @@ static void draw_module(int x, int y, int length, int width, slot_state_t state)
         return;
     }
 
-    mod_rect(0, 0, length, width, (state == SLOT_OK) ? PCB_OK : (state == SLOT_FAIL) ? PCB_FAIL : PCB_SUSPECT);
+    mod_rect(0, 0, length, width, (state == SLOT_OK) ? PCB_OK : (state == SLOT_FAIL) ? PCB_FAIL :
+                                  (state == SLOT_UNKNOWN) ? PCB_UNKNOWN : PCB_SUSPECT);
     if (state == SLOT_FAIL) {
         // Diagonal hatch: the state must not rely on the colour alone.
         for (int row = 0; row < length; row++) {
@@ -317,8 +319,10 @@ static void build_model(void)
             slot->state = SLOT_FAIL;
         } else if (slot->suspect > 0) {
             slot->state = SLOT_SUSPECT;
+        } else if (attributed + ambiguous == 0 && error_count > 0) {
+            slot->state = memctrl_decode_on() ? SLOT_SUSPECT : SLOT_UNKNOWN;
         } else {
-            slot->state = (attributed + ambiguous == 0 && error_count > 0) ? SLOT_SUSPECT : SLOT_OK;
+            slot->state = SLOT_OK;
         }
     }
 
@@ -532,6 +536,8 @@ static void draw_slot_text(int i, int cx, int y, int max_width, int scale, bool 
       case SLOT_SUSPECT:
         draw_text(cx, y, max_width, scale, TEXT_SUSPECT, "SUSPECT", false);
         break;
+      case SLOT_UNKNOWN:
+        break;
       case SLOT_FAIL:
         if (slot->errors == 1) {
             append_str(text, 0, "1 ERROR");
@@ -625,9 +631,10 @@ static void draw(void)
     if (ambiguous > 0) {
         len = append_str(text, append_count(text, 0, ambiguous, " error"), " in one of the amber modules");
     }
-    if (unattributed > 0 && attributed + ambiguous == 0) {
-        len = append_str(text, 0, "Errors not attributed to a module (DIMM decoder: ");
-        len = append_str(text, append_str(text, len, memctrl_decode_status()), ")");
+    bool none = (unattributed > 0 && attributed + ambiguous == 0);
+    if (none) {
+        len = append_str(text, 0, memctrl_decode_on() ? "The faulty module could not be identified"
+                                                      : "This platform cannot tell which module failed");
     } else if (unattributed > 0) {
         len = append_count(text, append_str(text, len, (len > 0) ? ", " : ""), unattributed, " more error");
         len = append_str(text, len, " not attributed to a module");
@@ -635,7 +642,15 @@ static void draw(void)
     if (len > 0) {
         draw_text(cx, y, fb.width, scale, TEXT_SUSPECT, text, false);
     }
-    y += line + line / 2;
+    y += line;
+    if (none && !memctrl_decode_on()) {
+        // The reason, in small print.
+        len = append_str(text, 0, "(DIMM decoder: ");
+        append_str(text, append_str(text, len, memctrl_decode_status()), ")");
+        draw_text(cx, y + 4, fb.width, 1, TEXT_GREY, text, false);
+        y += FONT_HEIGHT + 4;
+    }
+    y += line / 2;
 
     int footer_y = fb.height - margin - line;
     draw_text(cx, footer_y, fb.width, scale, TEXT_GREY, "Press any key to return to the test screen", false);
