@@ -257,8 +257,15 @@ void tty_send_region(int start_row, int start_col, int end_row, int end_col)
                     break;
 
                 case 0xF8:
-                case 0xFE:
                     ch = '*';
+                    break;
+
+                case 0xFA:
+                    ch = '.';
+                    break;
+
+                case 0xFE:
+                    ch = '#';
                     break;
 
                 default:

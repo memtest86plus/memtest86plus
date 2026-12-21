@@ -421,9 +421,17 @@ void display_start_run(void)
     }
 }
 
+static void draw_bar_track(int row)
+{
+    for (int col = COL_TEST; col < COL_TEST + BAR_LENGTH; col++) {
+        printc(row, col, 0xfa);
+    }
+}
+
 void display_start_pass(void)
 {
     clear_screen_region(ROW_PASS, COL_TEST, ROW_PASS, SCREEN_WIDTH - 1);    // progress bar
+    draw_bar_track(ROW_PASS);
     display_pass_percentage(0);
     pass_bar_length = 0;
     pass_ticks = 0;
@@ -435,6 +443,7 @@ void display_start_test(void)
     clear_screen_region(ROW_TESTING, COL_TEST, ROW_TESTING, COL_TESTING_END);   // Avoid erasing paging/NUMA mode
     clear_screen_region(ROW_PATTERN, COL_TEST, ROW_PATTERN, SCREEN_WIDTH - 1);
     clear_screen_region(ROW_TEST_NAME, 36, ROW_TEST_NAME, 37);                  // test number
+    draw_bar_track(ROW_TEST);
     display_test_percentage(0);
     display_test_number(test_num);
     display_test_description(test_list[test_num].description);
