@@ -49,7 +49,7 @@
 #define TEXT_FAIL       0xff5a5a
 #define TEXT_SUSPECT    0xf0b030
 
-#define LOGO_WIDTH      320                 // pixels
+#define MIN_LOGO_LENGTH 300                 // pixels, shorter: no logo
 
 #define MAX_SLOTS       MAX_DMI_MEM_DEVICES
 #define MAX_ROW_SLOTS   8                   // more slots are drawn on two rows
@@ -571,12 +571,7 @@ static void draw(void)
     int cx     = fb.width / 2;
     int y      = margin;
 
-    // Header: logo, verdict, summary, notice.
-    if (fb.height >= 600) {
-        gfx_draw_vector(cx - LOGO_WIDTH / 2, y, LOGO_WIDTH, &splash_logo_white);
-        y += gfx_vector_height(LOGO_WIDTH, &splash_logo_white) + line / 2;
-    }
-
+    // Header: verdict, summary, notice.
     int verdict_scale = (fb.height >= 900) ? 5 : (fb.height >= 600) ? 4 : 2;
     if (error_count > 0) {
         draw_text(cx, y, fb.width, verdict_scale, TEXT_FAIL, "FAIL", false);
@@ -702,6 +697,17 @@ static void draw(void)
     }
     if (length < 32) {
         return;
+    }
+
+    // The logo, rotated, in the band left of the modules: as long as fits, or none.
+    int band = (fb.width - (per_row * pitch + (groups - 1) * gap)) / 2;
+    int logo = fb.height * 6 / 10;
+    int fit  = (band - 2 * margin) * splash_logo_white.width / splash_logo_white.height;
+    if (logo > fit) {
+        logo = fit;
+    }
+    if (logo >= MIN_LOGO_LENGTH && fb.height >= 600) {
+        gfx_draw_vector(margin, (fb.height - logo) / 2, logo, &splash_logo_white, true);
     }
 
     for (int row = 0; row < rows; row++) {

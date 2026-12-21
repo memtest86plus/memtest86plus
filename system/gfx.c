@@ -203,7 +203,7 @@ void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str)
     }
 }
 
-void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image)
+void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image, bool rotated)
 {
     if (width > GFX_MAX_VECTOR_WIDTH) width = GFX_MAX_VECTOR_WIDTH;
 
@@ -233,7 +233,11 @@ void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image)
                 // The image is only drawn on black: a partly covered pixel is a darker shade.
                 uint32_t shade = ((((run->colour & 0xff00ff) * coverage) >> 8) & 0xff00ff)
                                | ((((run->colour & 0x00ff00) * coverage) >> 8) & 0x00ff00);
-                put_pixel(x + col, y + row_num, pack(shade));
+                if (rotated) {
+                    put_pixel(x + row_num, y + width - 1 - col, pack(shade));
+                } else {
+                    put_pixel(x + col, y + row_num, pack(shade));
+                }
             }
             row_cover[width] = 0;
             row_cover[width + 1] = 0;

@@ -75,7 +75,7 @@ void splash_start(void)
     if (logo_width > GFX_MAX_VECTOR_WIDTH) logo_width = GFX_MAX_VECTOR_WIDTH;
     int logo_height = gfx_vector_height(logo_width, &splash_logo_white);
     int logo_y = (fb.height * 2) / 5 - logo_height / 2;
-    gfx_draw_vector((fb.width - logo_width) / 2, logo_y, logo_width, &splash_logo_white);
+    gfx_draw_vector((fb.width - logo_width) / 2, logo_y, logo_width, &splash_logo_white, false);
 
     text_scale = fb.width >= 1280 ? 2 : 1;
     status_row = (fb.height * 3) / 4;

@@ -86,7 +86,8 @@ static inline int gfx_vector_height(int width, const gfx_vector_t *image)
 /**
  * Draws the vector image at (x,y) (top left), scaled to the specified width in
  * pixels (at most GFX_MAX_VECTOR_WIDTH), blended over black. Not reentrant.
+ * If rotated, it is turned 90 degrees counter-clockwise (read bottom to top).
  */
-void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image);
+void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image, bool rotated);
 
 #endif // GFX_H
