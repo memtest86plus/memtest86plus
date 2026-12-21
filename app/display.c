@@ -131,6 +131,8 @@ int max_cpu_temp = TEMP_INVALID;
 
 display_mode_t display_mode = DISPLAY_MODE_NA;
 
+bool fail_banner_dismissed = false;
+
 screen_palette_t palette;   // set by display_init()
 
 //------------------------------------------------------------------------------
@@ -407,6 +409,7 @@ void display_start_run(void)
 
     display_pass_count(0);
     error_count = 0;
+    fail_banner_dismissed = false;
     display_error_count();
     if (clks_per_msec > 0) {
         // If we've measured the CPU speed, we know the TSC is available.
@@ -713,8 +716,7 @@ static void handle_input(void)
         return;
     } else if (big_status_displayed) {
         restore_big_status();
-        // A banner shown before the first automatic page doesn't cancel it.
-        enable_big_status = pass_num < 2 && result_page_auto();
+        fail_banner_dismissed = (error_count > 0);
         return;
     } else if (result_page_shown()) {
         result_page_hide();
@@ -847,16 +849,6 @@ static void ui_temperature_and_tty(int act_sec)
     }
 }
 
-// The FAIL banner; caller holds ui_mutex.
-static void ui_error_banner(void)
-{
-    // Display FAIL banner if (new) errors detected
-    if (err_banner_redraw && !big_status_displayed && error_count > 1) {
-        display_big_status(false);
-    }
-    result_page_refresh();
-}
-
 // Canary and ECC checks: they may take error_mutex (order error -> ui), so not under ui_mutex.
 static void ui_errors_and_hw(void)
 {
@@ -885,7 +877,7 @@ void update_timed_ui(void)
         ui_spinner_and_runtime(act_sec);
         if (once_per_second) {
             ui_temperature_and_tty(act_sec);
-            ui_error_banner();
+            result_page_refresh();
         }
         spin_unlock(ui_mutex);
     }

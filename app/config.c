@@ -115,8 +115,6 @@ uint32_t        tty_mmio_ref_clk   = UART_REF_CLK_MMIO; // Reference clock for M
 int             tty_mmio_stride    = 4;                 // Stride for MMIO (register width in bytes)
 bool            tty_pl011          = false;             // UART is an ARM PL011 rather than a 16550
 
-bool            err_banner_redraw  = false;             // Redraw banner on new errors
-
 //------------------------------------------------------------------------------
 // Private Functions
 //------------------------------------------------------------------------------
