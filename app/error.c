@@ -75,6 +75,8 @@ static error_mode_t     last_error_mode = ERROR_MODE_NONE;
 
 static error_info_t     error_info;
 
+static bool             first_error_banner = false;
+
 //------------------------------------------------------------------------------
 // Public Variables
 //------------------------------------------------------------------------------
@@ -366,6 +368,8 @@ void error_init(void)
     error_count      = 0;
     error_count_cecc = 0;
 
+    first_error_banner = false;
+
     dimm_err_init();
 }
 
@@ -423,8 +427,9 @@ void error_update(void)
         if (error_count > 0) {
             display_status("Failed!");
 
-            // Display FAIL banner on first uncorrectable error
-            if (error_count == 1) {
+            // Display FAIL banner on first uncorrectable error, once
+            if (error_count == 1 && !first_error_banner) {
+                first_error_banner = true;
                 display_big_status(false);
             }
         }
