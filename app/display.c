@@ -106,7 +106,7 @@ static bool timed_update_done = false;  // update cycle status
 
 static bool big_status_displayed = false;
 
-static int scroll_lock_col = 48;
+static int scroll_lock_col = 43;
 static uint16_t popup_status_save_buffer[POP_STAT_W * POP_STAT_H];
 
 // The context owning the once-per-second UI (see ui_owner_is()).
@@ -228,10 +228,10 @@ void display_init(void)
     set_background_colour(palette.footer_background);
     clear_screen_region(ROW_FOOTER, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
     if (result_page_available()) {
-        prints(ROW_FOOTER, 0, " <ESC> Exit <F1> Config <F2> DIMMs <Space> Scroll Lock");
-        scroll_lock_col = 50;
+        prints(ROW_FOOTER, 0, " <ESC> Exit <F1> Settings <F2> DIMMs <Space> Scroll Lock");
+        scroll_lock_col = 52;
     } else {
-        prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Configuration  <Space> Scroll Lock");
+        prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Settings  <Space> Scroll Lock");
     }
     display_footer_version();
 
@@ -769,7 +769,7 @@ void scroll(void)
             // The message takes the place of the version while waiting.
             bool single_step = scroll_lock;
             if (single_step) {
-                display_footer_message("<Enter> Single step     ");
+                display_footer_message("<Enter> Single step   ");
             }
             scroll_wait = true;
             do {

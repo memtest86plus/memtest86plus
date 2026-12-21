@@ -59,7 +59,7 @@
 #define ROW_SCROLL_B    (SCREEN_HEIGHT - 2)
 
 #define ROW_FOOTER      (SCREEN_HEIGHT - 1)
-#define COL_FOOTER_MSG  56
+#define COL_FOOTER_MSG  58
 
 // Origin and size of the pop-up window.
 #define POP_R           3
