@@ -266,7 +266,21 @@ void mmu_start(void)
 
     // Select the radix MMU, using process tables, and point the CPU at our
     // tables. We are partition 0, process 0.
-    write_spr(read_spr(SPR_LPCR) | LPCR_UPRT | LPCR_HR, SPR_LPCR);
+    //
+    // Whatever ran before us may also have asked for exceptions to be taken
+    // with translation on, at a high address. Our vectors are the real mode
+    // ones, so ask for those again.
+    uint64_t lpcr = read_spr(SPR_LPCR);
+    lpcr &= ~(uint64_t)LPCR_AIL;
+    switch (PVR_VERSION(read_spr(SPR_PVR))) {
+      case PVR_POWER10:
+      case PVR_POWER11:
+        lpcr &= ~(uint64_t)LPCR_HAIL;
+        break;
+      default:
+        break;
+    }
+    write_spr(lpcr | LPCR_UPRT | LPCR_HR, SPR_LPCR);
     __asm__ __volatile__ ("isync");
     write_spr((uintptr_t)partition_table | TABLE_SIZE_FIELD, SPR_PTCR);
     write_spr(0, SPR_LPIDR);

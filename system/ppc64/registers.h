@@ -58,6 +58,8 @@
 
 #define LPCR_HR         0x00100000  // host uses the radix MMU
 #define LPCR_UPRT       0x00400000  // use process tables
+#define LPCR_AIL        0x01800000  // alternate interrupt location
+#define LPCR_HAIL       0x04000000  // the same, for hypervisor interrupts (POWER10 on)
 
 // Processor version register (PVR) version field values.
 
