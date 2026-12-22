@@ -1,6 +1,7 @@
-# Default to the cross toolchain when not building on a ppc64le host.
+# Default to the cross toolchain when not building on a PowerPC 64-bit host.
+# A big-endian (ppc64) host's own toolchain can build the little-endian image.
 # Overridable from the command line (make CC=... LD=... OBJCOPY=...).
-ifeq ($(shell uname -m),ppc64le)
+ifneq ($(filter ppc64le ppc64,$(shell uname -m)),)
   CC = gcc
   LD = ld
   OBJCOPY = objcopy
@@ -25,6 +26,11 @@ ARCH_FLAGS = -mcpu=power8 -mtune=power9 -mlittle-endian -mabi=elfv2
 CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow $(ARCH_FLAGS) -DARCH_BITS=64 \
          -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden \
          -mno-altivec -mno-vsx -ffixed-r13 -fno-delete-null-pointer-checks -fno-asynchronous-unwind-tables
+
+# Keep the compiler's <limits.h> from including the C library's one. A
+# big-endian host's C library may not have the headers for the ABI we build
+# for, and we don't use anything from it.
+CFLAGS += -D_LIBC_LIMITS_H_
 
 ASFLAGS = $(ARCH_FLAGS) -Wa,-mregnames
 

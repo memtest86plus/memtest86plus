@@ -99,9 +99,13 @@ method on this architecture.
 ### To build a PowerPC 64-bit little-endian (ppc64le) image
 
 Change directory into the `build/ppc64le` directory and type `make`. When not
-building on a ppc64le host, the Makefile defaults to the
+building on a PowerPC 64-bit host, the Makefile defaults to the
 `powerpc64le-linux-gnu-` cross toolchain; pass `CC=`, `LD=` and `OBJCOPY=`
-overrides if yours is named differently. The result is a `mt86plus` ELF image
+overrides if yours is named differently. A big-endian (ppc64) host's own
+toolchain is used as it is: it can build the little-endian image. The image
+runs on the firmware, not on the installed system, so it can be used on a
+machine whatever the endianness of the system installed on it. The result is
+a `mt86plus` ELF image
 file for OpenPOWER machines that use the OPAL (skiboot) firmware, such as the
 Raptor Talos II and Blackbird. It can be loaded with `kexec` from the
 Petitboot shell or from Linux (`kexec -l mt86plus` followed by `kexec -e`),
@@ -889,6 +893,8 @@ Tested and working:
     on the QEMU `bochs-display` device
   * USB keyboards on XHCI controllers (and on EHCI and OHCI controllers in
     QEMU)
+  * Building on big-endian hosts (Debian and Arch POWER, ppc64), as well as
+    on little-endian ones
   * Memory module (SPD) information, on machines whose firmware puts the
     modules' SPD data in the device tree
   * The CPU temperature (the hottest core), and the memory bandwidth
