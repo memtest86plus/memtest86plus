@@ -183,27 +183,102 @@ static bool decode_access(const struct trap_regs *trap_regs, uint64_t *addr, int
     bool     update = false;
 
     if (opcode == 31) {
-        // The loads and stores with this opcode all add two registers to
-        // make the address. This includes the vector ones.
+        // The loads and stores with this opcode that add two registers to
+        // make the address. Anything else with this opcode is refused: most
+        // of it isn't a memory access at all. The few loads and stores left
+        // out are the string ones and those that take a length, which
+        // compilers don't generate and which access a variable number of
+        // bytes.
         switch ((insn >> 1) & 0x3FF) {
-          case 53:  // ldux
-          case 55:  // lwzux
-          case 119: // lbzux
-          case 311: // lhzux
-          case 373: // lwaux
-          case 375: // lhaux
-          case 567: // lfsux
-          case 631: // lfdux
-          case 181: // stdux
-          case 183: // stwux
-          case 247: // stbux
-          case 439: // sthux
-          case 695: // stfsux
-          case 759: // stfdux
+          case 53:   // ldux
+          case 55:   // lwzux
+          case 119:  // lbzux
+          case 311:  // lhzux
+          case 373:  // lwaux
+          case 375:  // lhaux
+          case 567:  // lfsux
+          case 631:  // lfdux
+          case 181:  // stdux
+          case 183:  // stwux
+          case 247:  // stbux
+          case 439:  // sthux
+          case 695:  // stfsux
+          case 759:  // stfdux
             update = true;
             break;
-          default:
+          case 21:   // ldx
+          case 23:   // lwzx
+          case 87:   // lbzx
+          case 279:  // lhzx
+          case 341:  // lwax
+          case 343:  // lhax
+          case 532:  // ldbrx
+          case 534:  // lwbrx
+          case 790:  // lhbrx
+          case 149:  // stdx
+          case 151:  // stwx
+          case 215:  // stbx
+          case 407:  // sthx
+          case 660:  // stdbrx
+          case 662:  // stwbrx
+          case 918:  // sthbrx
+          case 20:   // lwarx
+          case 52:   // lbarx
+          case 84:   // ldarx
+          case 116:  // lharx
+          case 276:  // lqarx
+          case 150:  // stwcx.
+          case 182:  // stqcx.
+          case 214:  // stdcx.
+          case 694:  // stbcx.
+          case 726:  // sthcx.
+          case 535:  // lfsx
+          case 599:  // lfdx
+          case 791:  // lfdpx
+          case 855:  // lfiwax
+          case 887:  // lfiwzx
+          case 663:  // stfsx
+          case 727:  // stfdx
+          case 919:  // stfdpx
+          case 983:  // stfiwx
+          case 7:    // lvebx
+          case 39:   // lvehx
+          case 71:   // lvewx
+          case 103:  // lvx
+          case 359:  // lvxl
+          case 135:  // stvebx
+          case 167:  // stvehx
+          case 199:  // stvewx
+          case 231:  // stvx
+          case 487:  // stvxl
+          case 12:   // lxsiwzx
+          case 76:   // lxsiwax
+          case 268:  // lxvx
+          case 332:  // lxvdsx
+          case 333:  // lxvpx
+          case 364:  // lxvwsx
+          case 524:  // lxsspx
+          case 588:  // lxsdx
+          case 780:  // lxvw4x
+          case 781:  // lxsibzx
+          case 812:  // lxvh8x
+          case 813:  // lxsihzx
+          case 844:  // lxvd2x
+          case 876:  // lxvb16x
+          case 140:  // stxsiwx
+          case 396:  // stxvx
+          case 461:  // stxvpx
+          case 652:  // stxsspx
+          case 716:  // stxsdx
+          case 908:  // stxvw4x
+          case 909:  // stxsibx
+          case 940:  // stxvh8x
+          case 941:  // stxsihx
+          case 972:  // stxvd2x
+          case 1004: // stxvb16x
             break;
+          default:
+            return false;
         }
         *addr = base + trap_regs->r[rb];
     } else if (opcode >= 32 && opcode <= 55) {
@@ -255,11 +330,17 @@ static bool handle_memory_error(struct trap_regs *trap_regs)
     if (!is_under_test(addr)) {
         return false;
     }
+    // This is the address of the first byte the instruction accesses. A
+    // vector load reads 16 bytes or more, and the error may be anywhere in
+    // them: the CPU doesn't say where.
     uecc_error(addr);
 
-    // Carry on after the instruction. An instruction that takes an exception
-    // changes nothing, so if it also updates its base register, make that
-    // update here. Without it, a loop that steps through memory with such
+    // Carry on after the instruction, which for a store means that nothing
+    // was stored. (Whether a store is ever reported like this, rather than
+    // later and not as a load or store, isn't known; the latter is not
+    // handled here and stops the program.) An instruction that takes an
+    // exception changes nothing, so if it also updates its base register,
+    // make that update here. Without it, a loop that steps through memory with such
     // instructions would use the same address on every remaining iteration.
     if (update_reg >= 0) {
         trap_regs->r[update_reg] = addr;
