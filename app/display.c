@@ -609,14 +609,17 @@ static void handle_input(void)
       case '\n':
         scroll_wait = false;
         break;
+#if defined(__powerpc64__)
       case 0x0c:
         // Ctrl-L from a serial console: redraw everything, as the terminal
-        // may have been resized, cleared, or attached part way through.
+        // may have been resized, cleared, or attached part way through. This
+        // is only done where the serial console may be the only display.
         if (enable_tty) {
             tty_send_string(TTY_CLEAR_SCREEN TTY_DISABLE_CURSOR);
             tty_full_redraw();
         }
         break;
+#endif
       default:
         break;
     }
@@ -651,11 +654,14 @@ void scroll(void)
         if (test_is_primary_context_master(smp_my_cpu_num())) {
             if (scroll_lock) {
                 display_footer_message("<Enter> Single step     ");
+#if defined(__powerpc64__)
                 // We may wait here before anything has been sent to the
-                // serial console, so show what we are waiting for.
+                // serial console, which may be the only display, so show
+                // what we are waiting for.
                 if (enable_tty) {
                     tty_full_redraw();
                 }
+#endif
             }
             scroll_wait = true;
             do {
@@ -934,18 +940,23 @@ void do_trace(int my_cpu, const char *fmt, ...)
     // The trace writes the screen: lock order error_mutex, then ui_mutex.
     spin_lock(error_mutex);
     spin_lock(ui_mutex);
+#if defined(__powerpc64__)
     bool scrolled = (scroll_message_row == ROW_SCROLL_B);
+#endif
     scroll();
     printi(scroll_message_row, 0, my_cpu, 2, false, false);
     vprintf(scroll_message_row, 4, fmt, args);
+#if defined(__powerpc64__)
     if (enable_tty) {
-        // Nothing else sends the trace to the serial console.
+        // Nothing else sends the trace to the serial console, which may be
+        // the only display here.
         if (scrolled) {
             tty_send_region(ROW_SCROLL_T, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
         } else {
             tty_send_region(scroll_message_row, 0, scroll_message_row, SCREEN_WIDTH - 1);
         }
     }
+#endif
     spin_unlock(ui_mutex);
     spin_unlock(error_mutex);
     va_end(args);

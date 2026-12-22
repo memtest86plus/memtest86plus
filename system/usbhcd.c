@@ -944,11 +944,12 @@ void print_usb_info(const char *fmt, ...)
         return;
     }
 
-    bool scrolled = false;
+#if defined(__powerpc64__)
+    bool scrolled = (print_row == SCREEN_HEIGHT);
+#endif
     if (print_row == SCREEN_HEIGHT) {
         scroll_screen_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1);
         print_row--;
-        scrolled = true;
     }
 
     va_list args;
@@ -957,8 +958,10 @@ void print_usb_info(const char *fmt, ...)
     (void)vprintf(print_row++, print_col, fmt, args);
     va_end(args);
 
+#if defined(__powerpc64__)
     // This is called before the display is first sent to the serial console,
-    // and may be followed by a wait for a key.
+    // which may be the only display here, and may be followed by a wait for
+    // a key.
     if (enable_tty) {
         if (scrolled) {
             tty_full_redraw();
@@ -966,6 +969,7 @@ void print_usb_info(const char *fmt, ...)
             tty_send_region(print_row - 1, 0, print_row - 1, SCREEN_WIDTH - 1);
         }
     }
+#endif
 }
 
 bool reset_usb_hub_port(const usb_hcd_t *hcd, const usb_hub_t *hub, int port_num)
