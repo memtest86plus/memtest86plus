@@ -56,7 +56,7 @@ static void draw_centred_text(int y, uint32_t colour, const char *str)
 
 void splash_start(void)
 {
-    // Early debug output and the "no USB keyboards" countdown must be displayed
+    // Early debug output and the "no USB keyboards" countdown must be seen.
 #if defined(USB_DEBUG_HOLD)
     return;
 #endif
@@ -69,10 +69,7 @@ void splash_start(void)
     // The framebuffer is still black from screen_init().
     gfx_init(&fb);
 
-    // A third of the width on a large screen.
     int logo_width = fb.width < 1024 ? LOGO_WIDTH / 2 : LOGO_WIDTH;
-    if (logo_width < fb.width / 3) logo_width = fb.width / 3;
-    if (logo_width > GFX_MAX_VECTOR_WIDTH) logo_width = GFX_MAX_VECTOR_WIDTH;
     int logo_height = gfx_vector_height(logo_width, &splash_logo_white);
     int logo_y = (fb.height * 2) / 5 - logo_height / 2;
     gfx_draw_vector((fb.width - logo_width) / 2, logo_y, logo_width, &splash_logo_white, false);

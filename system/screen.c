@@ -258,7 +258,7 @@ static void lfb24_put_char(int row, int col, uint8_t ch, uint8_t attr)
 }
 
 #if defined(SPLASH_SCREEN)
-// Mixes the foreground and background colours of a partly covered pixel (native mode has 8 bits per colour).
+// Mixes the two colours of a partly covered pixel (native mode: 8 bits each).
 static uint32_t blend_colours(uint8_t attr, int coverage)
 {
     const rgb_value_t *fg = &vga_pallete[attr % 16];
@@ -444,7 +444,7 @@ void screen_init(void)
 #if defined(SPLASH_SCREEN)
             font_scale_init(&cell_scale, cell_width, cell_height);
 #endif
-            // On a larger screen, graphics are limited to the centre: the area of the display at its maximum scale.
+            // On a larger screen, limit graphics to the text display area.
             if (native_fb.width > SCREEN_MAX_PIXEL_WIDTH) {
                 native_fb.base += (native_fb.width - SCREEN_MAX_PIXEL_WIDTH) / 2 * lfb_bytes_per_pixel;
                 native_fb.width = SCREEN_MAX_PIXEL_WIDTH;
@@ -465,7 +465,7 @@ void screen_init(void)
             line += lfb_stride / sizeof(uint32_t);
         }
 
-        // Centre the display. A rotated one lies on its side, at the font size.
+        // Centre the display (rotated: on its side, at the font size).
         int excess_width  = lfb_width  - (lfb_rotate ? SCREEN_HEIGHT * FONT_HEIGHT : SCREEN_WIDTH  * cell_width);
         int excess_height = lfb_height - (lfb_rotate ? SCREEN_WIDTH  * FONT_WIDTH  : SCREEN_HEIGHT * cell_height);
         if (excess_width > 0) {

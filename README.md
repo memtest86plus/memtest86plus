@@ -196,8 +196,7 @@ recognised:
   * nobench
     * disables the integrated memory benchmark
   * nobigstatus
-    * disables the big PASS/FAIL pop-up status display (and the automatic
-      display of the DIMM result page)
+    * disables the big PASS/FAIL pop-up and the automatic DIMM result page
   * nodimmdecode
     * disables the attribution of errors to DIMM slots
   * nosm
@@ -328,12 +327,11 @@ When booted in legacy mode, Memtest86+ will use the screen resolution that
 has been set by the BIOS or by the intermediate bootloader. When booted in
 UEFI mode, Memtest86+ will normally select the smallest available screen
 resolution that encompasses its 640x400 pixel display. On x86-64, AArch64 and
-LoongArch64, it instead keeps the current resolution (normally the native one
-of the screen), shows the splash screen and scales the display to fit the
-screen, up to three times its size (1920x1200). If the current resolution has
-more than 1200 lines, it selects the largest available resolution within
-1920x1200, so that the display still fills the screen; if there is none, the
-display is shown in the centre of the screen.
+LoongArch64, it instead keeps the current resolution (normally the native one)
+and scales the display to fit the screen, up to 1920x1200. If the current
+resolution has more than 1200 lines, it selects the largest one available
+within 1920x1200 or, if there is none, centres the display on the screen.
+
 Some BIOSs return incorrect information about the available display modes, so
 you can override this by adding the "screen.mode=" option on the boot command
 line (or use the smallest resolution with "nosplash").
@@ -356,12 +354,11 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
     * enters the configuration menu
   * F2
     * toggles use of multiple CPU cores (SMP), at startup
-    * shows the DIMM result page, when running tests (native graphics
-      mode only, not on 32-bit x86)
+    * shows the [DIMM result page](#dimm-result-page), when running tests
   * F12
-    * when running tests, cycles the display theme: classic (blue), dark,
-      screen off. Any key turns the screen back on, in the classic theme.
-      The screen is only painted black: the backlight is not switched off
+    * cycles the display theme, when running tests: classic (blue), dark,
+      screen off (painted black, the backlight stays on). Any key turns the
+      screen back on
   * Space
     * toggles scroll lock (stops/starts error message scrolling)
   * Enter
@@ -441,6 +438,9 @@ The error summary mode displays the following information:
     * the maximum of contiguous addresses with errors
   * Test Errors
      * the total number of errors for each individual test
+  * Errors per DIMM (only when the memory controller can be decoded, see
+    [DIMM Result Page](#dimm-result-page))
+    * the number of errors attributed to each module, or to a pair of modules
 
 ### Individual Errors
 
@@ -462,6 +462,11 @@ instance:
     * the hexadecimal data pattern read from the failing address
   * Err Bits (only in 32-bit builds)
     * a hexadecimal mask showing the bits in error
+  * DIMM (only when the memory controller can be decoded, see
+    [DIMM Result Page](#dimm-result-page))
+    * the module in error (e.g. `A2`), or `A1/2` if it is one of the two. `#`
+      and the SPD slot number (e.g. `#2`) are shown if the name is not known,
+      and `N/A` if the error could not be attributed
 
 ### BadRAM Patterns
 
@@ -532,26 +537,26 @@ flip does not mean the address is a defective cell under normal use.
 
 ### DIMM Result Page
 
-When booted in UEFI mode with the native screen resolution (not on 32-bit
-x86), a graphical page shows the memory slots reported by the BIOS and their
-state.
-It replaces the PASS/FAIL pop-up at the end of each pass, until dismissed by
-a key press, and can be shown at any time with the F2 key.
+The F2 key shows a graphical page with the memory slots reported by the BIOS
+and their state. This needs the native screen resolution (UEFI boot, not on
+32-bit x86), without boot tracing or a serial console. If all the modules are
+desktop DIMMs, the page also replaces the PASS/FAIL pop-up at the end of each
+pass, except the first one. Any key closes it.
 
-  * a module the errors were attributed to is drawn in red, with its error
-    count
-  * when the errors are known to be in one of the two modules of a memory
-    channel, both are drawn in amber, as suspects
-  * when no error could be attributed to a module, all the modules are drawn
-    in amber, as suspects
-  * the other modules are drawn in green, and empty slots as an outline
+The modules are drawn:
+
+  * in red, with their error count, if errors were attributed to them
+  * in amber, if they are suspects: the errors are in one of the two modules
+    of a memory channel, or could not be attributed to any module
+  * in grey, if there are errors but the memory controller cannot be decoded
+  * in green otherwise
 
 Corrected ECC errors do not change the PASS/FAIL verdict: their count is
 shown in amber on the summary line.
 
-Errors are attributed to a module when a single module is installed, or when
-the memory controller configuration can be decoded and matches the SPD data
-of the modules. This is currently the case on:
+On this page, a single installed module gets all the errors. Otherwise, errors
+are attributed to a module when the memory controller configuration can be
+decoded and matches the SPD data of the modules, currently on:
 
   * Intel 6th to 14th generation Core desktop processors, with DDR3, DDR4 or
     DDR5 modules
@@ -561,16 +566,12 @@ of the modules. This is currently the case on:
   * AMD Ryzen processors on AM4 and AM5 motherboards (Zen to Zen 5, except
     the Ryzen 3 8300G and Ryzen 5 8500G), with up to two modules per channel
 
-The slot names are the ones given by the BIOS, which normally match the
-markings on the motherboard. When the BIOS only names them by channel and
-DIMM number (DIMM 0 and DIMM 1 in each channel, or ChannelA-DIMM1), the usual
-marking (A1, A2, B1, B2) is shown instead, with the BIOS name underneath.
-On Arrow Lake motherboards this marking depends on the manufacturer: it is
-shown for ASUS, ASRock, Biostar, Gigabyte and MSI boards only.
-The slots are drawn in the order the BIOS lists them (on Arrow Lake, starting
-from the CPU), which is not always their order on the motherboard: use the
-name to find a module.
-The `nodimmdecode` boot option disables the decoding.
+The slot names are the ones given by the BIOS. When it only gives a channel and
+a DIMM number (e.g. ChannelA-DIMM1), the usual motherboard marking (A1, A2, B1,
+B2) is shown instead, with the BIOS name underneath. On Arrow Lake, this is
+only done for ASUS, ASRock, Biostar, Gigabyte and MSI motherboards. Use the
+name to find a module: the slots are not always drawn in their order on the
+motherboard.
 
 ## Trouble-shooting Memory Errors
 
@@ -580,12 +581,9 @@ impossible for the test to determine what causes the failure to occur. Most
 failures will be due to a problem with memory. When it is not, the only option
 is to replace parts until the failure is corrected.
 
-Once a memory error has been detected, determining the failing module is not a
-clear cut procedure. With the large number of motherboard vendors and possible
-combinations of memory slots it would be difficult if not impossible to assemble
-complete information about how a particular error would map to a failing memory
-module. However, there are steps that may be taken to determine the failing
-module. Here are some techniques that you may wish to use:
+Once a memory error has been detected, Memtest86+ can show the failing module on
+the platforms listed in [DIMM Result Page](#dimm-result-page). On the others,
+here are some techniques that you may wish to use to find it:
 
 * Removing modules
   * This is the simplest method for isolating a failing modules, but may only

@@ -86,8 +86,8 @@ extern vga_buffer_t shadow_buffer;
 void screen_init(void);
 
 /**
- * If in native graphics mode, fills in *fb and diverts text output to the shadow
- * buffer until screen_release(), leaving the framebuffer free for drawing.
+ * If in native graphics mode, fills in *fb and diverts text output to the
+ * shadow buffer until screen_release(), to free the framebuffer for drawing.
  */
 bool screen_hold(screen_fb_t *fb);
 
@@ -103,7 +103,7 @@ bool screen_can_hold(void);
 void screen_blank(void);
 
 /**
- * Ends a screen_hold() or a screen_blank(): clears the framebuffer and repaints
+ * Ends a screen_hold() or screen_blank(): clears the framebuffer and repaints
  * the text display.
  */
 void screen_release(void);

@@ -27,8 +27,8 @@
 
 #define TWO_MCS(snap)       ((snap)->layout >= INTEL_MAD_ADL)
 
-// NVL: a DIMM is a byte of MAD_INTRA (density [3:0] x 4 Gb, bit 6 x8, bit 7 two
-// ranks) on a 32-bit channel.
+// NVL: a DIMM is a byte of MAD_INTRA (density [3:0] x 4 Gb, bit 6 x8, bit 7
+// two ranks) on a 32-bit channel.
 #define NVL_DIMM_X8(b)      (((b) >> 6) & 0x1)
 #define NVL_DIMM_2R(b)      (((b) >> 7) & 0x1)
 #define NVL_DIMM_SIZE(b)    ((uint64_t)(((b) & 0xF) << (NVL_DIMM_X8(b) + NVL_DIMM_2R(b))) << 30)
@@ -104,7 +104,7 @@ static uint64_t mc_size(const intel_mad_snap_t *snap, int mc)
     return ch_size(snap, mc, 0) + ch_size(snap, mc, 1);
 }
 
-// Index of the large channel and size of the small one (NVL: by size, as Linux).
+// Index of the large channel, size of the small one (NVL: by size, as Linux).
 static int ch_l_map(const intel_mad_snap_t *snap, int mc)
 {
     if (snap->layout == INTEL_MAD_NVL) {
@@ -157,8 +157,8 @@ static int hash_level(const intel_mad_snap_t *snap, uint64_t *addr, uint32_t has
     return lower_level(addr, hashed ? HASH_MASK(hash) : 0, use_reg ? HASH_LSB_BIT(hash) : 6, s_size, l_map);
 }
 
-// Two MCs: interleaved on the MEMORY_SLICE_HASH bit (stacked mode unsupported),
-// or on ARL / NVL twins each holding half of every DIMM (MC doesn't change the DIMM).
+// Two MCs: interleaved on the MEMORY_SLICE_HASH bit (stacked: unsupported),
+// or on ARL / NVL twins, each holding half of every DIMM.
 static bool mc_hash_valid(const intel_mad_snap_t *snap)
 {
     uint32_t hash0 = snap->mc[0].mc_hash;
@@ -167,7 +167,7 @@ static bool mc_hash_valid(const intel_mad_snap_t *snap)
     if (mc_size(snap, 0) == 0 || mc_size(snap, 1) == 0) {
         return true;
     }
-    // ARL firmware leaves MAD_MC_HASH disabled: only use its bit, as Linux igen6.
+    // ARL firmware leaves MAD_MC_HASH disabled: use its bit, as Linux igen6.
     if (snap->layout >= INTEL_MAD_ARL) {
         return memcmp(&snap->mc[0], &snap->mc[1], sizeof(snap->mc[0])) == 0;
     }
@@ -196,7 +196,7 @@ static bool sys_to_mem(const intel_mad_snap_t *snap, uint64_t pa, uint64_t *addr
     uint64_t limit = ADDR_41_20(snap->remap_limit) + (1 << 20);
 
     if (TWO_MCS(snap)) {
-        // As Linux mem_addr_to_sys_addr(): reclaimed at TOM, or at 4 GB if less.
+        // As Linux mem_addr_to_sys_addr(): reclaimed at TOM, 4 GB at least.
         base  = (tom > GB_4) ? tom : GB_4;
         limit = base + GB_4 - tolud;
     }
@@ -258,7 +258,7 @@ bool intel_mad_decode(const intel_mad_snap_t *snap, uint64_t pa, dram_loc_t *loc
 {
     uint64_t addr;
 
-    if (!snap->valid || !sys_to_mem(snap, pa, &addr)) {
+    if (!sys_to_mem(snap, pa, &addr)) {
         return false;
     }
 

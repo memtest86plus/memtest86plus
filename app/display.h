@@ -103,7 +103,7 @@ typedef struct {
     screen_colour_t popup_foreground;
 } screen_palette_t;
 
-// Prints at (row, col), then clears what is left of the previous text up to last_col.
+// Prints at (row, col), then clears the rest of the old text up to last_col.
 #define print_line(row, col, last_col, ...) \
     do { \
         int print_end = printf(row, col, __VA_ARGS__); \
@@ -116,7 +116,7 @@ typedef struct {
 #define display_cpu_clk(freq) \
     printf(ROW_CPU_CLK, 10, "%iMHz", freq)
 
-// Right-aligned on column 26: the padding of the first number overwrites the previous text.
+// Right-aligned on column 26: the padding overwrites the previous text.
 #define display_cpu_temperature(actual_cpu_temp, max_cpu_temp) \
     printf(ROW_CPU_CLK, COL_SPEED, "%*i/%i%cC", 6 - TEMP_LEN(max_cpu_temp), actual_cpu_temp, max_cpu_temp, 0xF8)
 
@@ -328,7 +328,7 @@ void check_input(void);
 void display_reset_ui_owner(void);
 
 /**
- * Updates the run time and spinner and runs the once-per-second UI and error updates.
+ * Updates the run time and spinner, and runs the once-per-second updates.
  */
 void update_timed_ui(void);
 

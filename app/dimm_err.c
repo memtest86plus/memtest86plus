@@ -26,13 +26,15 @@
 
 static uint64_t slot_errors[MAX_SPD_SLOT];
 
-// Errors known to be in one of two modules: counted on both, and once in the total.
+// Errors in one of two modules: counted on both, and once in the total.
 static uint64_t slot_suspect[MAX_SPD_SLOT];
 static uint64_t ambiguous;
 
 // Built at each run start: the APs that report errors only read them.
 static char     slot_name[MAX_SPD_SLOT][3];
 static char     pair_name[MAX_SPD_SLOT][5];     // at the pair's first slot
+
+bool            board_names;
 
 static int      first_dimm;     // first socket number in Intel names
 static int      channel_rule;   // ARL letter: 0 = same, 1 = swapped, -1 = n/a
@@ -56,7 +58,7 @@ static uint32_t     diag_fail_count;
 // Private Functions
 //------------------------------------------------------------------------------
 
-// Compares the start of the board manufacturer name (SMBIOS), given in upper case.
+// Compares the start of the SMBIOS board manufacturer, given in upper case.
 static bool board_vendor(const char *start)
 {
     const char *vendor, *product;
@@ -133,12 +135,12 @@ bool board_name(const dmi_slot_info_t *dmi, char *name)
     return true;
 }
 
-bool check_board_names(void)
+static bool check_board_names(void)
 {
     char name[MAX_DMI_MEM_DEVICES][3];
     bool zero = false;
 
-    // LGA1851 ChannelB: A1/A2 on ASUS, ASRock; B1/B2 on Gigabyte, MSI, Biostar.
+    // LGA1851 ChannelB: A1/A2 on ASUS/ASRock, B1/B2 on Gigabyte/MSI/Biostar.
     channel_rule = 0;
     if (imc.family == IMC_ARL) {
         if (board_vendor("ASUS") || board_vendor("ASROCK")) {
@@ -161,14 +163,14 @@ bool check_board_names(void)
             }
         }
     }
-    // The Intel names count from 1 on some boards: no socket has the number 0.
+    // Intel names count from 1 on some boards: no socket has the number 0.
     first_dimm = zero ? 0 : 1;
     return dmi_num_slots > 0;
 }
 
 void dimm_err_init(void)
 {
-    bool board_names = check_board_names();
+    board_names = check_board_names();
 
     for (int slot = 0; slot < MAX_SPD_SLOT; slot++) {
         slot_errors[slot]  = 0;
@@ -200,12 +202,9 @@ const char *dimm_err_insert(uint64_t pa)
     }
 #endif
     if (!memctrl_decode_addr(pa, &loc)) {
-        return memctrl_decode_on() ? DIMM_NAME_NONE : NULL;
+        return DIMM_NAME_NONE;
     }
     if (loc.dimm != DRAM_DIMM_ANY) {
-        if (loc.slot >= MAX_SPD_SLOT) {
-            return DIMM_NAME_NONE;
-        }
         slot_errors[loc.slot]++;
         return slot_name[loc.slot];
     }
@@ -253,12 +252,12 @@ bool dimm_err_row(int row, const char **name, uint64_t *count)
 
 uint64_t dimm_err_slot_errors(int slot)
 {
-    return (slot >= 0 && slot < MAX_SPD_SLOT) ? slot_errors[slot] : 0;
+    return slot_errors[slot];
 }
 
 uint64_t dimm_err_slot_suspect(int slot)
 {
-    return (slot >= 0 && slot < MAX_SPD_SLOT) ? slot_suspect[slot] : 0;
+    return slot_suspect[slot];
 }
 
 uint64_t dimm_err_ambiguous(void)

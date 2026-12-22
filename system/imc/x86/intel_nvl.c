@@ -65,7 +65,7 @@ void get_imc_config_intel_nvl(void)
 
     uintptr_t mchbar_addr = map_region(mmio_reg, NVL_MMR_WINDOW_RANGE, false);
 
-    // DIMM decoder registers (Linux igen6), DDR5 only. An absent MC reads all ones: left empty.
+    // DIMM decoder registers (Linux igen6), DDR5 only. Absent MC: all ones.
     if (((*(uint32_t*)(mchbar_addr + NVL_MMR_MEM_CONFIG) >> 6) & 0x7) == 1) {
         intel_mad.layout = INTEL_MAD_NVL;
         for (int mc = 0; mc < 2; mc++) {

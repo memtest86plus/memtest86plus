@@ -15,12 +15,8 @@
 #include <stdint.h>
 
 /**
- * Marks a variadic function that takes no floating point arguments, to limit
- * the stack usage of the APs. On x86-64 and AArch64, a variadic function saves
- * XMM0-7 / V0-7 on entry in case they hold arguments: 128 bytes of stack. The
- * print functions are on the deepest call paths (a test reporting an error),
- * which have to fit in an AP stack of AP_STACK_SIZE bytes. Not saving these
- * registers is safe as long as the formatter has no floating point conversion.
+ * Marks a variadic function that takes no floating point arguments: it does
+ * not save XMM0-7 / V0-7 on entry, 128 bytes less on the small AP stacks.
  */
 #if defined(__x86_64__) || defined(__aarch64__)
 #define VARARGS_NO_FP   __attribute__((target("general-regs-only")))

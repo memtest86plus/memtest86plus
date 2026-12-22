@@ -39,8 +39,8 @@ typedef struct {
     uint8_t     font_y[FONT_HEIGHT * FONT_MAX_SCALE];   // font row of each destination row
     uint8_t     x_start[FONT_WIDTH  + 1];               // first destination column of each font column
     uint8_t     y_start[FONT_HEIGHT + 1];               // first destination row of each font row
-    // Coverage of the slope at the top left corner of a font pixel, for each of its
-    // destination pixels and for the two sizes it can have in each direction.
+    // Coverage of a top left corner slope, per destination pixel, for the two
+    // sizes a font pixel can have in each direction.
     uint8_t     slope[2][2][FONT_MAX_SCALE][FONT_MAX_SCALE];
 } font_scale_t;
 

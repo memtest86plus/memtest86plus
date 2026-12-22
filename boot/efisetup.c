@@ -497,8 +497,8 @@ static efi_status_t set_screen_info_from_gop(screen_info_t *si, efi_handle_t *ha
                              || (info->pixel_format == PIXEL_BGR_RESERVED_8BIT_PER_COLOR);
                 bool h_res_ok = (info->h_resolution >= MIN_H_RESOLUTION);
                 bool v_res_ok = (info->v_resolution >= MIN_V_RESOLUTION);
-                // Prefer the current mode, usually the panel's native one, unless it may be a console default. If it is
-                // too high for our display to fill it, use the largest mode that isn't, or keep it if there is none.
+                // Prefer the current mode (usually native). If console-sized
+                // or too high to fill, use the largest that fits, if any.
                 uint32_t rank = 0;
                 if (mode_num == mode->mode && (info->h_resolution > MAX_CONSOLE_H_RESOLUTION
                                             || info->v_resolution > MAX_CONSOLE_V_RESOLUTION)) {

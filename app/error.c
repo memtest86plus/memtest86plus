@@ -236,7 +236,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
         } else {
             if (error_count < ERROR_LIMIT) {
                 error_count++;
-                if (flags & ERR_LOCATE) {
+                if (dimm && (flags & ERR_LOCATE)) {
                     dimm = dimm_err_insert(((uint64_t)page << PAGE_SHIFT) | offset);
                 }
             }

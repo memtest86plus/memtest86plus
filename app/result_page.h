@@ -23,9 +23,8 @@
 bool result_page_available(void);
 
 /**
- * Returns true if the result page is shown automatically at the end of a pass:
- * available, and every populated socket holds a DIMM (no SODIMM, no soldered
- * memory).
+ * Returns true if the page is shown automatically at the end of a pass:
+ * available, and every module is a DIMM (no SODIMM or soldered memory).
  */
 bool result_page_auto(void);
 
@@ -45,7 +44,7 @@ bool result_page_shown(void);
 void result_page_refresh(void);
 
 /**
- * Removes the result page and restores the text display (no effect if not shown).
+ * Removes the result page and restores the text display, if shown.
  */
 void result_page_hide(void);
 

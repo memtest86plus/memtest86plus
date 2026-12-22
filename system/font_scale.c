@@ -30,7 +30,7 @@ static bool steps_found = false;
 // Private Functions
 //------------------------------------------------------------------------------
 
-// Returns a row of the font with two blank pixels on each side (pixel x is bit 9 - x).
+// A font row with two blank pixels on each side (pixel x is bit 9 - x).
 static uint32_t font_row(uint8_t ch, int y)
 {
     if (y < 0 || y >= FONT_HEIGHT) {
@@ -39,16 +39,14 @@ static uint32_t font_row(uint8_t ch, int y)
     return (uint32_t)font_data[ch][y] << 2;
 }
 
-// Moves each pixel of a row n columns against direction dx: every bit then holds its neighbour in that direction.
+// Shifts a row so that each bit holds the pixel n columns away towards dx.
 static uint32_t beside(uint32_t row, int dx, int n)
 {
     return (dx > 0) ? row << n : row >> n;
 }
 
-// Returns the pixels of a font row whose corner towards (dx, the row above) is the step of a
-// staircase: one of the two edges of the corner is one pixel long and ends on a corner of the
-// other kind. The slope then fills the corner of a blank pixel or cuts the corner of a set one.
-// Right angles are left alone, and so is a pixel that sticks out alone (a serif).
+// Returns the pixels of a row whose corner towards (dx, the row above) is a
+// staircase step, to fill or cut with a slope. Not right angles or serifs.
 static uint8_t step_mask(uint32_t row, uint32_t above, uint32_t above2, uint32_t below, int dx)
 {
     uint32_t fill_h = ~beside(row, -dx, 1) & ~beside(above, -dx, 1) & (above2 | beside(above2, -dx, 1));
@@ -62,8 +60,7 @@ static uint8_t step_mask(uint32_t row, uint32_t above, uint32_t above2, uint32_t
     return (fill | cut) >> 2;
 }
 
-// Returns the steps of font row y at its top left, top right, bottom left and bottom right corners,
-// one byte each from the highest.
+// Returns the steps of font row y at its four corners, as in font_steps.
 static uint32_t find_steps(uint8_t ch, int y)
 {
     uint32_t row    = font_row(ch, y);

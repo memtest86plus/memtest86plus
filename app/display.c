@@ -147,7 +147,7 @@ static void display_dmi_mb(const char *vendor, const char *product)
     prints(ROW_DMI, col + 1, product);
 }
 
-// The right of the footer: version, hash and architecture. Also removes a footer message.
+// Version, hash and architecture, over any footer message.
 static void display_footer_version(void)
 {
     set_foreground_colour(palette.footer_foreground);
@@ -627,7 +627,7 @@ void display_pass_result(bool pass)
     if (!enable_big_status) {
         return;
     }
-    // Redrawn here, while no test is running, rather than by the next timed update.
+    // Redrawn now, while no test is running, not by the next timed update.
     if (result_page_shown()) {
         result_page_refresh();
         return;
@@ -680,7 +680,7 @@ static void diag_show(void)
 // F12: classic -> dark -> screen off -> classic.
 static void next_theme(void)
 {
-    // Blanked first: the shadow buffer is back to classic before the screen is shown again.
+    // Blanked first: the switch back to classic must not be visible.
     if (dark_mode) {
         screen_blank();
         screen_off = true;
@@ -870,7 +870,8 @@ static void ui_errors_and_hw(void)
     timed_update_done = true;
 }
 
-// The run time, spinner and once-per-second updates: the master, the NUMA UI owner, the bit-fade delay.
+// Run time, spinner and once-per-second updates, called by the master, the
+// NUMA UI owner and the bit-fade delay.
 void update_timed_ui(void)
 {
     int act_sec = 0;

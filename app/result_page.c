@@ -89,7 +89,6 @@ static int          num_slots;
 static uint64_t     attributed;
 static uint64_t     ambiguous;
 static uint64_t     unattributed;
-static bool         board_names;
 static bool         show_bios_name;
 static bool         show_serial;
 
@@ -159,7 +158,7 @@ static void append_label(char *buf, const char *label)
     }
 }
 
-// Centres str on cx, at 1x if too wide, then cut (keeping the end if keep_tail).
+// Centres str on cx: at 1x if too wide, then cut (keep_tail: at the start).
 static void draw_text(int cx, int y, int max_width, int scale, uint32_t colour, const char *str, bool keep_tail)
 {
     char text[TEXT_LEN];
@@ -190,7 +189,7 @@ static void draw_text(int cx, int y, int max_width, int scale, uint32_t colour, 
     gfx_draw_text(cx - len * FONT_WIDTH * scale / 2, y, scale, colour, text);
 }
 
-// Module space: u along the module (down), v across, gold fingers at v = width.
+// Module space: u along it (down), v across it, gold fingers at v = width.
 static void mod_rect(int u, int v, int du, int dv, uint32_t colour)
 {
     gfx_fill_rect(mod_x + v, mod_y + u, dv, du, colour);
@@ -296,7 +295,7 @@ static void build_model(void)
             last_populated = i;
         }
     }
-    // A single module gets every error (unless the socket list may be truncated).
+    // A single module gets every error, unless the socket list may be cut.
     if (num_populated == 1 && num_spd <= 1 && dmi_num_slots < MAX_DMI_MEM_DEVICES) {
         slots[last_populated].errors = error_count;
     }
@@ -451,7 +450,6 @@ static void draw(void)
     drawn_pass   = pass_num;
 
     build_model();
-    board_names = check_board_names();
 
     gfx_fill_rect(0, 0, fb.width, fb.height, BG);
 
@@ -474,7 +472,7 @@ static void draw(void)
 
     len = append_str(text, append_uint(text, 0, pass_num, 1), (pass_num == 1) ? " pass" : " passes");
     len = append_count(text, append_str(text, len, " \xfa "), error_count, " error");
-    // Corrected ECC errors don't change the verdict: their count is drawn in amber.
+    // Corrected ECC errors don't change the verdict: count drawn in amber.
     int ecc_start = len, ecc_end = len;
     if (drawn_cecc > 0) {
         ecc_start = append_str(text, len, " \xfa ");
@@ -544,7 +542,7 @@ static void draw(void)
         return;
     }
 
-    // Modules: one row (headed by bank when shared), or two rows if more than 8.
+    // Modules: one row (with bank headings if shared), two if more than 8.
     int rows    = (num_slots > MAX_ROW_SLOTS) ? 2 : 1;
     int per_row = (num_slots + rows - 1) / rows;
 
@@ -589,7 +587,7 @@ static void draw(void)
         return;
     }
 
-    // The logo, rotated, in the band left of the modules: as long as fits, or none.
+    // The rotated logo, left of the modules: as long as fits, or none.
     int band = (fb.width - (per_row * pitch + (groups - 1) * gap)) / 2;
     int logo = fb.height * 6 / 10;
     int fit  = (band - 2 * margin) * splash_logo_white.width / splash_logo_white.height;
@@ -667,7 +665,7 @@ bool result_page_shown(void)
 void result_page_refresh(void)
 {
     if (shown && (error_count != drawn_errors || error_count_cecc != drawn_cecc || pass_num != drawn_pass)) {
-        // The timed refresh may run on an AP: keep draw() off its small stack slot.
+        // May run on an AP: keep draw() off its small stack.
         call_on_ui_stack(draw);
     }
 }

@@ -13,7 +13,6 @@
 #include "keyboard.h"
 #include "smp.h"
 #include "display.h"
-#include "result_page.h"
 #include "splash.h"
 
 #include <larchintrin.h>
@@ -195,7 +194,6 @@ void interrupt(struct system_context *system_context)
     spin_trylock(ui_mutex);
 
     splash_end();
-    result_page_hide();
     screen_release();
 
     clear_message_area();

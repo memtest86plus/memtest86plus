@@ -71,7 +71,7 @@ static void amd_smca_find_umc_banks(void)
 }
 #endif
 
-// Data fabric (D18Fx), per-instance registers through the D18F4 indirect access
+// Data fabric (D18Fx): per-instance registers by D18F4 indirect access
 #define AMD_DF_DEV                  0x18
 #define AMD_DF_FICAA_LEGACY         0x5C
 #define AMD_DF_FICAD_LEGACY         0x98
@@ -97,7 +97,7 @@ static bool df_client_family(void)
 {
     switch (imc.family) {
       case IMC_K17:
-        // Summit/Pinnacle Ridge, Raven Ridge/Picasso, Renoir, Matisse (not Rome).
+        // Summit/Pinnacle/Raven Ridge, Picasso, Renoir, Matisse (not Rome).
         return cpuid_info.version.extendedModel <= 1 || cpuid_info.version.extendedModel == 6
             || cpuid_info.version.extendedModel == 7;
       case IMC_K19_VRM:
@@ -126,7 +126,7 @@ static void get_df_snapshot(void)
     }
     amd_df.client = true;
     amd_df.ddr5   = (imc.family >= IMC_K19_RPL);        // DDR5 UMC layout
-    // AM4 non-APUs (Summit/Pinnacle Ridge, Matisse, Vermeer): UMC0 is channel B.
+    // AM4 CPUs (Summit/Pinnacle Ridge, Matisse, Vermeer): UMC0 is channel B.
     amd_df.umc0_b = (imc.family == IMC_K19_VRM)
                  || (imc.family == IMC_K17 && (cpuid_info.version.extendedModel == 0
                                                || cpuid_info.version.extendedModel == 7));
@@ -157,7 +157,7 @@ static void get_df_snapshot(void)
         return;
     }
 
-    // The first fabric instances are the channels: 2, or 4 on DF 4.2 (Phoenix).
+    // The first instances are the channels: 2, or 4 on DF 4.2 (Phoenix).
     amd_df.split_ch = (amd_df.rev == AMD_DF4P2);
     amd_df.n_ch     = amd_df.split_ch ? 4 : 2;
     for (int i = 0; i <= amd_df.n_ch; i++) {
@@ -190,7 +190,7 @@ static void get_df_snapshot(void)
             }
         }
 
-        // UMC chip selects (offsets: Linux amd64_edac.h, CS hash: illumos umc.h)
+        // UMC chip selects (Linux amd64_edac.h, CS hash: illumos umc.h)
         uint32_t umc_base = AMD_SMN_UMC_BAR + ch * AMD_SMN_UMC_CHB_OFFSET;
         amd_umc_snap_t *umc = &amd_df.umc[ch];
         for (int cs = 0; cs < AMD_UMC_MAX_CS; cs++) {

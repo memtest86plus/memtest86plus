@@ -25,13 +25,13 @@
 
 static screen_fb_t fb;
 
-// The coverage of the pixels of one row of a vector image, as signed differences
-// between neighbours, and the row it applies to.
+// Coverage of one pixel row of a vector image, as signed differences between
+// neighbours, and the row it applies to.
 static int16_t row_cover[GFX_MAX_VECTOR_WIDTH + 2];
 static int row_num;
 static int row_width;
 
-// The points of one contour, in 24.8 fixed-point pixels, followed by a copy of the first one.
+// A contour in 24.8 fixed-point pixels, closed by a copy of the first point.
 static int contour[MAX_GLYPH_POINTS + 1][2];
 
 static font_scale_t text_scale;
@@ -47,6 +47,13 @@ static uint32_t pack(uint32_t colour)
          | ((colour >>  0) & 0xff) << fb.blue_pos;
 }
 
+// A colour at coverage / 256 over black, the only background used.
+static uint32_t pack_shade(uint32_t colour, int coverage)
+{
+    return pack(((((colour & 0xff00ff) * coverage) >> 8) & 0xff00ff)
+              | ((((colour & 0x00ff00) * coverage) >> 8) & 0x00ff00));
+}
+
 static void put_pixel(int x, int y, uint32_t pixel)
 {
     if (x < 0 || y < 0 || x >= fb.width || y >= fb.height) return;
@@ -54,9 +61,8 @@ static void put_pixel(int x, int y, uint32_t pixel)
     ((uint32_t *)fb.base)[y * fb.stride + x] = pixel;
 }
 
-// Adds an edge of an outline to the coverage of the current row: each sample line that
-// the edge crosses is covered from the crossing to the right, with the sign of the direction
-// of the edge, so the edges of a closed outline cancel out everywhere but inside it.
+// Adds an outline edge to the current row: covers each sample line right of the
+// crossing, signed by direction, so a closed outline only covers its inside.
 static void add_edge(int x0, int y0, int x1, int y1)
 {
     int dir = 1;
@@ -79,10 +85,10 @@ static void add_edge(int x0, int y0, int x1, int y1)
     }
 }
 
-// Adds a quadratic Bezier curve from a to b with control point c, as CURVE_STEPS edges.
+// Adds a quadratic Bezier curve from a to b, with control point c, as edges.
 static void add_curve(const int *a, const int *c, const int *b)
 {
-    // Forward differences, in 1/64 units: 64 * B(j/8) = 64a + 16j(c - a) + j*j(a - 2c + b).
+    // Forward differences: 64 * B(j/8) = 64a + 16j(c - a) + j*j(a - 2c + b).
     int point[2], delta[2], delta2[2], from[2];
     for (int i = 0; i < 2; i++) {
         delta2[i] = a[i] - 2 * c[i] + b[i];
@@ -103,8 +109,8 @@ static void add_curve(const int *a, const int *c, const int *b)
     }
 }
 
-// Adds the outline of a glyph, with its origin at (x,y) image units, to the coverage of the
-// current row. scale is the number of pixels per image unit in 16.16 fixed point.
+// Adds a glyph with its origin at (x,y) image units to the current row.
+// scale: pixels per image unit, in 16.16 fixed point.
 static void add_glyph(const uint8_t *data, int number, int x, int y, int scale)
 {
     for (;;) {
@@ -191,12 +197,7 @@ void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str)
                 if (coverage == FONT_FULL_COVERAGE) {
                     put_pixel(x + px, y + py, pixel);
                 } else if (coverage != 0) {
-                    // Text is only drawn on black: a partly covered pixel is a darker shade.
-                    uint32_t shade = 0;
-                    for (int shift = 0; shift < 24; shift += 8) {
-                        shade |= (((colour >> shift) & 0xff) * coverage / FONT_FULL_COVERAGE) << shift;
-                    }
-                    put_pixel(x + px, y + py, pack(shade));
+                    put_pixel(x + px, y + py, pack_shade(colour, coverage * (256 / FONT_FULL_COVERAGE)));
                 }
             }
         }
@@ -212,8 +213,8 @@ void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image, bool ro
 
     row_width = width;
 
-    // Each row is drawn in one go, without reading the framebuffer back: the outlines
-    // of a run are walked once per row.
+    // Row by row, without reading the framebuffer back: the outlines of a run
+    // are walked once per row.
     const uint16_t *place = image->places;
     for (int i = 0; i < image->num_runs; i++) {
         const gfx_run_t *run = &image->runs[i];
@@ -230,13 +231,11 @@ void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image, bool ro
                 int coverage = (sum < 0 ? -sum : sum) / SUB_SCANLINES;
                 if (coverage == 0) continue;
                 if (coverage > 256) coverage = 256;
-                // The image is only drawn on black: a partly covered pixel is a darker shade.
-                uint32_t shade = ((((run->colour & 0xff00ff) * coverage) >> 8) & 0xff00ff)
-                               | ((((run->colour & 0x00ff00) * coverage) >> 8) & 0x00ff00);
+                uint32_t pixel = pack_shade(run->colour, coverage);
                 if (rotated) {
-                    put_pixel(x + row_num, y + width - 1 - col, pack(shade));
+                    put_pixel(x + row_num, y + width - 1 - col, pixel);
                 } else {
-                    put_pixel(x + col, y + row_num, pack(shade));
+                    put_pixel(x + col, y + row_num, pixel);
                 }
             }
             row_cover[width] = 0;

@@ -37,7 +37,7 @@ typedef enum {
     DECODE_OK
 } decode_state_t;
 
-// SPD slot (SMBus address - 0x50) of a DIMM position, for two channels of two DIMMs.
+// SPD slot (SMBus address - 0x50) of a DIMM, for two channels of two DIMMs.
 #define LAYOUT_CH_MAJOR     0x0     // 2 x channel + DIMM: Intel, AMD AM5
 #define LAYOUT_CH_SWAP      0x1     // MC channel 0 is board channel B
 #define LAYOUT_DIMM_MAJOR   0x2     // 2 x DIMM + channel: AMD AM4
@@ -59,20 +59,9 @@ static uint8_t slot_map[IMC_VIEW_MAX_MC][IMC_VIEW_MAX_CH][IMC_VIEW_MAX_DIMM];
 
 static uint8_t topology_slot(slot_layout_t layout, uint8_t mc, uint8_t ch, uint8_t dimm)
 {
-    uint8_t chan = mc * imc_view.n_ch + ch;
-    uint8_t n_chan = imc_view.n_mc * imc_view.n_ch;
+    uint8_t chan = ((layout & LAYOUT_MC_CHANNEL) ? mc : ch) ^ (layout & LAYOUT_CH_SWAP);
 
-    if (layout & (LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF)) {
-        chan = (layout & LAYOUT_MC_CHANNEL) ? mc : ch;
-        n_chan = 2;
-    }
-    if (layout & LAYOUT_CH_SWAP) {
-        chan ^= 1;
-    }
-    if (layout & LAYOUT_DIMM_MAJOR) {
-        return dimm * n_chan + chan;
-    }
-    return chan * IMC_VIEW_MAX_DIMM + dimm;
+    return (layout & LAYOUT_DIMM_MAJOR) ? 2 * dimm + chan : 2 * chan + dimm;
 }
 
 // The IMC geometry must match the SPD of each slot, with no SPD left over.
@@ -91,11 +80,10 @@ static decode_state_t check_view(slot_layout_t layout, bool any_dimm)
                     continue;
                 }
                 uint8_t slot = topology_slot(layout, mc, ch, dimm);
-                if (any_dimm && views[dimm ^ 1].size_mb == 0
-                    && (slot >= MAX_SPD_SLOT || !spd_slot_cache[slot].isValid)) {
+                if (any_dimm && views[dimm ^ 1].size_mb == 0 && !spd_slot_cache[slot].isValid) {
                     slot = topology_slot(layout, mc, ch, dimm ^ 1);
                 }
-                if (slot >= MAX_SPD_SLOT || !spd_slot_cache[slot].isValid
+                if (!spd_slot_cache[slot].isValid
                     || (view->ranks != 0 && view->ranks != spd_slot_cache[slot].ranks)
                     || (view->dev_width != 0 && view->dev_width != spd_slot_cache[slot].dev_width)) {
                     return DECODE_SPD_MISMATCH;
@@ -137,7 +125,7 @@ static decode_state_t decode_check(void)
     if (amd_df.status == AMD_DF_BAD_TOPOLOGY) {
         return DECODE_BAD_TOPOLOGY;
     }
-    if (imc_view.n_mc == 0 || imc_view.n_mc > IMC_VIEW_MAX_MC || imc_view.n_ch > IMC_VIEW_MAX_CH) {
+    if (imc_view.n_mc == 0) {
         return DECODE_UNSUPPORTED;
     }
 
@@ -154,7 +142,7 @@ static decode_state_t decode_check(void)
         return check_view(slot_layout, false);
     }
 
-    // Platform layout first, then swapped channels, then the other AMD/Intel rule.
+    // Platform layout, then swapped channels, then the other AMD/Intel rule.
     // Then again with any_dimm: boards with one DIMM per channel vary.
     slot_layout_t other = amd ? LAYOUT_DIMM_MAJOR : LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF;
     if (!amd && intel_mad.layout >= INTEL_MAD_ARL) {
@@ -284,13 +272,13 @@ void memctrl_decode_init(void)
 {
     uint8_t slot_order[MAX_SPD_SLOT];
 
-    // AM4: SPD addresses go by DIMM first (A1 0x50, B1 0x51, A2 0x52, B2 0x53).
+    // AM4: SPD addresses by DIMM first (A1 0x50, B1 0x51, A2 0x52, B2 0x53).
     slot_layout = (amd_df.client && !amd_df.ddr5) ? LAYOUT_DIMM_MAJOR : LAYOUT_CH_MAJOR;
     if (amd_df.umc0_b) {
         slot_layout |= LAYOUT_CH_SWAP;
     }
-    // Two Intel MCs: an MC per board channel on ADL / RPL, halves of DIMMs on ARL / NVL.
-    // ARL: MC channel 0 is the A sockets, at the second pair of SPD addresses.
+    // Two Intel MCs: one per channel on ADL / RPL, half DIMMs on ARL / NVL.
+    // ARL: MC channel 0 is the A sockets, at the second SPD address pair.
     if (intel_mad.valid && intel_mad.layout >= INTEL_MAD_ADL) {
         slot_layout = (intel_mad.layout == INTEL_MAD_ADL) ? LAYOUT_MC_CHANNEL : LAYOUT_MC_HALF;
         if (intel_mad.layout == INTEL_MAD_ARL) {
@@ -303,7 +291,7 @@ void memctrl_decode_init(void)
 #endif
     decode_state = decode_check();
 
-    // Firmware lists sockets by channel, then DIMM: give the SPD slots that way.
+    // Firmware lists sockets by channel, then DIMM: same for the SPD slots.
     for (int slot = 0; slot < MAX_SPD_SLOT; slot++) {
         slot_order[slot] = slot;
     }
@@ -311,7 +299,7 @@ void memctrl_decode_init(void)
         slot_order[1] = 2;
         slot_order[2] = 1;
     }
-    // ARL: channel A, listed first unless B is, has the second SPD address pair.
+    // ARL: channel A, listed first unless B is, has the second address pair.
     if (imc.family == IMC_ARL && strstr(dmi_slot_info[0].locator, "ChannelB") == NULL) {
         slot_order[0] = 2;
         slot_order[1] = 3;
@@ -376,7 +364,7 @@ static const char *layout_name(slot_layout_t layout)
     static const char * const name[] = {
         "0x50+2*ch+DIMM, UMC0=A", "0x50+2*ch+DIMM, UMC0=B", "0x50+2*DIMM+ch, UMC0=A", "0x50+2*DIMM+ch, UMC0=B"
     };
-    // Intel with two MCs: a pair of SPD addresses (a board channel) is an MC, or a channel of both MCs.
+    // Two Intel MCs: an SPD address pair is an MC, or a channel of both MCs.
     static const char * const name_mc[] = {
         "SPD 50-51/52-53 = MC0/MC1", "SPD 50-51/52-53 = MC1/MC0", "SPD 50-51/52-53 = ch0/ch1 of both MCs",
         "SPD 50-51/52-53 = ch1/ch0 of both MCs"
@@ -428,13 +416,13 @@ static void diag_status_page(int row)
 
     bool two_mc = (intel_mad.valid && imc_view.n_mc == 2);
     if ((amd_df.status == AMD_DF_OK || two_mc) && enable_dimm_decode) {
-        // Re-runs the attempts, then the one in use (it fills the slot map). d = default, x = other channel
-        // order, r = other address rule (AMD), o = other use of the two MCs (Intel), +a = any DIMM position.
+        // All attempts, then the one in use (for slot_map). d: default,
+        // x: channel swap, r: AMD rule, o: use of the MCs, +a: any position.
         static const char * const try_name[2][4] = { { "d", "x", "r", "rx" }, { "d", "x", "o", "ox" } };
         slot_layout_t other = two_mc ? LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF : LAYOUT_DIMM_MAJOR;
         int col = prints(row, 0, "Layout fit:");
         for (int try = 0; try < 8; try++) {
-            // ARL, NVL: the other use of the two MCs is not tried (the MC is not decoded there).
+            // ARL, NVL: not tried, the MC is not decoded there.
             if (two_mc && intel_mad.layout >= INTEL_MAD_ARL && (try & 0x2)) {
                 continue;
             }
@@ -460,7 +448,7 @@ static void diag_status_page(int row)
         }
         printf(row, 0, "%i    0x%x %7u %2u %2u %08x", slot, (uintptr_t)(0x50 + slot), (uintptr_t)spdi->module_size,
                (uintptr_t)spdi->ranks, (uintptr_t)spdi->dev_width, (uintptr_t)spdi->serial);
-        // A module held by two controller positions (halves): the first one, the total size, then '+'.
+        // Held by two positions (halves): the first, total size, then '+'.
         uint32_t slot_mb = 0;
         for (int mc = 0; mc < imc_view.n_mc && mc < IMC_VIEW_MAX_MC; mc++) {
             for (int ch = 0; ch < imc_view.n_ch && ch < IMC_VIEW_MAX_CH; ch++) {

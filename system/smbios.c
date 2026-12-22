@@ -304,8 +304,8 @@ static void override_cpu_model(void)
 }
 #endif
 
-// Snapshot the board manufacturer and product name: baseboard (type 2), else system (type 1,
-// always present). The cast is fine: both strings are at the same offsets in the two structs.
+// Board manufacturer and product, from type 2, else type 1 (always present).
+// The cast is fine: both structs have them at the same offsets.
 static void capture_board_info(void)
 {
     struct system_info *ptr = dmi_baseboard_info != NULL ?
@@ -333,7 +333,7 @@ static void capture_board_info(void)
     dmi_board_info_valid = true;
 }
 
-// Snapshot the board, serial number and BIOS strings before the memory tests overwrite the table.
+// Snapshot the DMI strings before the memory tests overwrite the table.
 static void capture_dmi_strings(void)
 {
     capture_board_info();
@@ -849,5 +849,5 @@ void smbios_map_spd_slots(const uint8_t *slot_order)
 
 int smbios_spd_slot_dmi(int slot)
 {
-    return (slot >= 0 && slot < MAX_SPD_SLOT) ? spd_slot_dmi[slot] - 1 : -1;
+    return spd_slot_dmi[slot] - 1;
 }

@@ -177,7 +177,7 @@ static bool map_member(const amd_df_snap_t *snap, int ch, const df_map_t *map, m
     return true;
 }
 
-// Returns true if map m of channel ch holds pa. *na receives the normalized address.
+// Returns true if map m of channel ch holds pa. *na: normalized address.
 static bool map_claims(const amd_df_snap_t *snap, int ch, int m, uint64_t pa, uint64_t *na)
 {
     const amd_df_map_t *reg = &snap->map[ch][m];
@@ -199,7 +199,7 @@ static bool map_claims(const amd_df_snap_t *snap, int ch, int m, uint64_t pa, ui
 
     int bits = map_bits(mode);
     if (bits != 0) {
-        // DF3.5+ hash the address without base and hole, older ones the full one.
+        // DF3.5+ hash the address without base and hole, older ones all.
         bool late = (snap->rev >= AMD_DF3P5);
         uint64_t sel_addr = late ? addr : pa;
         unsigned int mask = (1U << bits) - 1;
@@ -247,10 +247,6 @@ bool amd_df_view(const amd_df_snap_t *snap, imc_view_t *view)
     uint64_t map_total = 0;
     uint64_t dimm_size[AMD_DF_MAX_CH][IMC_VIEW_MAX_DIMM];
     uint8_t  dimm_ranks[AMD_DF_MAX_CH][IMC_VIEW_MAX_DIMM];
-
-    if (snap->status != AMD_DF_OK) {
-        return false;
-    }
 
     for (int ch = 0; ch < snap->n_ch; ch++) {
         for (int m = 0; m < AMD_DF_MAX_MAP; m++) {
@@ -342,13 +338,13 @@ bool amd_df_decode(const amd_df_snap_t *snap, uint64_t pa, dram_loc_t *loc)
         if (!cs_match(umc, cs, na)) {
             continue;
         }
-        // DDR5 CS hash and addr_cfg bit XOR are not decoded: report the channel.
+        // DDR5 CS hash and addr_cfg bit XOR not decoded: report the channel.
         bool hashed = (umc->hash_cs[1] & 0x1);
         if (snap->ddr5 && (hashed || (umc->addr_cfg[cs] >> 31))) {
             loc->dimm = DRAM_DIMM_ANY;
             return true;
         }
-        // CS hash: the DIMM bit is XORed with the parity of the hashed address bits.
+        // CS hash: the DIMM bit is XORed with the parity of the hashed bits.
         uint64_t bits = hashed ? na & ((uint64_t)(umc->hash_cs[1] & ~0x1U) << 8) : 0;
         for (loc->dimm = cs / 2; bits != 0; bits &= bits - 1) {
             loc->dimm ^= 1;

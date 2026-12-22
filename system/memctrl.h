@@ -80,9 +80,8 @@ void memctrl_poll_ecc(void);
 void memctrl_decode_init(void);
 
 /**
- * Decodes a physical address to its DIMM location. Returns false if the
- * decoder is off or the address cannot be attributed. Pure computation,
- * callable from any CPU.
+ * Decodes a physical address to its DIMM. Returns false if the decoder is off
+ * or the address cannot be attributed. Callable from any CPU.
  */
 bool memctrl_decode_addr(uint64_t pa, dram_loc_t *loc);
 
@@ -97,7 +96,7 @@ bool memctrl_decode_on(void);
 const char *memctrl_decode_status(void);
 
 #ifdef DIMM_DIAG
-/* Prints diagnostics page 1 (status, slots) or 2 (registers) from screen row 2. */
+/* Prints diagnostics page 1 (status, slots) or 2 (registers) from row 2. */
 void memctrl_diag_page(int page);
 #endif
 

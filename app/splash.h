@@ -29,7 +29,7 @@ void splash_status(const char *message);
 void splash_notice(const char *message);
 
 /**
- * Removes the splash screen and restores the text display (no effect if not shown).
+ * Removes the splash screen and restores the text display, if shown.
  */
 void splash_end(void);
 

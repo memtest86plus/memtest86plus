@@ -19,11 +19,10 @@
 /**
  * The largest width, in pixels, at which a vector image can be drawn.
  */
-#define GFX_MAX_VECTOR_WIDTH    1280
+#define GFX_MAX_VECTOR_WIDTH    800
 
 /**
- * A run of a vector image: a row of glyphs filled with one colour, starting at
- * (x,y) image units.
+ * A run of a vector image: glyphs in one colour, from (x,y) in image units.
  */
 typedef struct {
     uint32_t        colour;
@@ -33,21 +32,15 @@ typedef struct {
 } gfx_run_t;
 
 /**
- * A vector image, drawn at any width: a list of runs of glyphs, the glyphs being
- * filled outlines made of straight lines and quadratic Bezier curves. Sizes and
- * positions are in image units.
+ * A vector image: runs of glyphs, which are filled outlines made of lines and
+ * quadratic Bezier curves. Sizes and positions are in image units.
  *
- * places has one entry per glyph of each run in turn: the glyph number in bits
- * 15:11 and the distance from the origin of the previous glyph of the run (from
- * the run origin for the first one) in bits 10:0.
+ * places: one entry per glyph, its number in bits 15:11 and the distance from
+ * the previous origin (first the run's) in bits 10:0.
  *
- * glyphs is a stream of contours. Each contour starts with its number of points n
- * (at most 127), followed by (n + 7) / 8 bytes of flags (bit i set if point i is
- * the control point of a curve that ends at the next point, the other points being
- * joined by lines), then by n pairs of signed bytes (dx, dy), each point relative
- * to the previous one. The first point of a contour is relative to the first point
- * of the previous contour (to the glyph origin for the first one), and a contour
- * closes back on its first point. A zero byte ends the glyph.
+ * glyphs: contours, each a point count n (1 to 127), (n + 7) / 8 flag bytes
+ * (bit i: point i is a curve control point) and n signed (dx, dy) steps, the
+ * first one from the start of the previous contour. A zero byte ends a glyph.
  */
 typedef struct {
     uint16_t        width;
@@ -75,8 +68,7 @@ void gfx_fill_rect(int x, int y, int width, int height, uint32_t colour);
 void gfx_draw_text(int x, int y, int scale, uint32_t colour, const char *str);
 
 /**
- * Returns the height in pixels of the vector image when drawn at the specified
- * width.
+ * Returns the height in pixels of the vector image drawn at this width.
  */
 static inline int gfx_vector_height(int width, const gfx_vector_t *image)
 {
@@ -84,9 +76,8 @@ static inline int gfx_vector_height(int width, const gfx_vector_t *image)
 }
 
 /**
- * Draws the vector image at (x,y) (top left), scaled to the specified width in
- * pixels (at most GFX_MAX_VECTOR_WIDTH), blended over black. Not reentrant.
- * If rotated, it is turned 90 degrees counter-clockwise (read bottom to top).
+ * Draws the vector image over black at (x,y) (top left), scaled to the given
+ * width. If rotated, it reads bottom to top. Not reentrant.
  */
 void gfx_draw_vector(int x, int y, int width, const gfx_vector_t *image, bool rotated);
 

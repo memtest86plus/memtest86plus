@@ -34,7 +34,7 @@ void dimm_err_init(void);
 
 /**
  * Attributes an error at physical address pa to its DIMM slot. Returns the
- * name ("A2", "#2", "A1/2" or DIMM_NAME_NONE), or NULL without a decoder.
+ * name ("A2", "#2", "A1/2" or DIMM_NAME_NONE).
  */
 const char *dimm_err_insert(uint64_t pa);
 
@@ -63,18 +63,18 @@ uint64_t dimm_err_slot_suspect(int slot);
 uint64_t dimm_err_ambiguous(void);
 
 /**
+ * Set if every socket has a board marking and no two are the same.
+ */
+extern bool board_names;
+
+/**
  * Gives the board marking ("A1") of a socket (3 characters). Returns false if
- * there is none. Call check_board_names() first.
+ * there is none.
  */
 bool board_name(const dmi_slot_info_t *dmi, char *name);
 
-/**
- * Returns true if every socket has a board marking and no two are the same.
- */
-bool check_board_names(void);
-
 #ifdef DIMM_DIAG
-/* Prints diagnostics page 3 (error counters and last decodes) from screen row 2. */
+/* Prints diagnostics page 3 (errors, last decodes) from screen row 2. */
 void dimm_err_diag_page(void);
 #endif
 

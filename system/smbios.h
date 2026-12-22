@@ -213,10 +213,8 @@ extern dmi_slot_info_t dmi_slot_info[MAX_DMI_MEM_DEVICES];
 extern int dmi_num_slots;
 
 /**
- * Matches each valid SPD slot (spd_slot_cache[]) to its Type 17 entry, by
- * serial number, else by enumeration order when the populated counts agree.
- * slot_order lists the MAX_SPD_SLOT SPD slots in the order firmware
- * enumerates their sockets (channel, then DIMM).
+ * Matches each SPD slot to its Type 17 entry by serial number, else by order
+ * if the counts agree. slot_order: the SPD slots in firmware socket order.
  */
 void smbios_map_spd_slots(const uint8_t *slot_order);
 

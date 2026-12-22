@@ -79,7 +79,7 @@ bool map_window(int context_id __attribute__((unused)), uintptr_t start_page __a
 
 uintptr_t set_write_combining(uintptr_t virt_addr, size_t size __attribute__((unused)))
 {
-    // Same region through the weakly-ordered uncached window (DMW2) instead of the uncached one (DMW0).
+    // Moves from the uncached window (DMW0) to the weakly-ordered one (DMW2).
     if ((virt_addr >> 60) == (DMW0_BASE >> 60)) {
         virt_addr += DMW2_BASE - DMW0_BASE;
     }

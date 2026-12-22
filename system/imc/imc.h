@@ -76,9 +76,8 @@ bool intel_mad_view(const intel_mad_snap_t *snap, imc_view_t *view);
 bool intel_mad_decode(const intel_mad_snap_t *snap, uint64_t pa, dram_loc_t *loc);
 
 /**
- * AMD Zen address decoder for the client platforms (AM4 / AM5): data fabric
- * DRAM maps of each channel and UMC chip selects, register snapshot taken at
- * init, decoded by pure integer math.
+ * AMD Zen address decoder for AM4 / AM5: data fabric DRAM maps and UMC chip
+ * selects, from a register snapshot taken at init.
  */
 
 #define AMD_DF_MAX_CH       4       // fabric memory channels (one per UMC)

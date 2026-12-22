@@ -57,7 +57,7 @@ static uint64_t pci_read64(int reg)
     return pci_config_read32(0, 0, 0, reg) | (uint64_t)pci_config_read32(0, 0, 0, reg + 4) << 32;
 }
 
-// DIMM decoder registers (332688 / 337345 / 636761), SKL hash ones undocumented.
+// DIMM decoder registers (332688 / 337345 / 636761), SKL hash undocumented.
 void get_mad_intel(uintptr_t mchbar_addr, intel_mad_layout_t layout)
 {
     intel_mc_snap_t *regs = &intel_mad.mc[0];
