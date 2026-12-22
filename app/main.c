@@ -356,7 +356,10 @@ static bool set_load_addr(uintptr_t *load_addr, size_t program_size, uintptr_t l
         uintptr_t try_start = pm_map[i].start << PAGE_SHIFT;
         uintptr_t try_limit = pm_map[i].end   << PAGE_SHIFT;
         if (try_start < lower_limit) try_start = lower_limit;
+#if LOAD_ADDR_ALIGN > PAGE_SIZE
+        // Both of these are multiples of the page size already.
         try_start = (try_start + (LOAD_ADDR_ALIGN - 1)) & ~(uintptr_t)(LOAD_ADDR_ALIGN - 1);
+#endif
         if (try_start >= upper_limit) break;
         // The whole image, stacks included, must stay below the limit: the other copy tests the memory above it.
         if (program_size > upper_limit - try_start) continue;
