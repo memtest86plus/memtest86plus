@@ -917,8 +917,10 @@ Not tested yet:
 
 Not supported yet, or known limitations:
 
-  * The display and USB keyboards need a POWER9 or later CPU. On older CPUs
-    only the firmware console is available
+  * The display and USB keyboards need address translation, so a POWER9 or
+    later CPU. On older CPUs only the firmware console is available. That is
+    also so on a newer CPU when translation can't be set up, which happens if
+    the image is first loaded at an address that isn't a multiple of 64KB
   * There is no display on add-in graphics cards
   * The first 64KB of memory (which holds the exception vectors) is not tested
   * A corrected ECC error is reported with the position of the memory module
