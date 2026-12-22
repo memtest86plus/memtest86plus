@@ -296,7 +296,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             }
             scroll();
 
-            set_foreground_colour(YELLOW);
+            set_foreground_colour(BOLD + YELLOW);
 
             display_scrolled_message(0, " %2i   %4i   %2i   %09x%03x (%kB)",
                                      type != CECC_ERROR ? smp_my_cpu_num() : ecc_status.core,
@@ -312,6 +312,14 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
 #else
                 display_scrolled_message(41, "%08x  %08x  %08x  %i", good, bad, xor, error_count);
 #endif
+                // Reprint in red the digits of Found that differ.
+                set_foreground_colour(BOLD + RED);
+                for (int i = 0; i < TESTWORD_DIGITS; i++) {
+                    if (xor >> (4 * i) & 0xf) {
+                        int col = 41 + 2 * TESTWORD_DIGITS + 1 - i;
+                        print_char(scroll_message_row, col, shadow_buffer[scroll_message_row][col].ch);
+                    }
+                }
             }
 
             set_foreground_colour(WHITE);
