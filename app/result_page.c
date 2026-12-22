@@ -15,7 +15,6 @@
 #include "spd.h"
 #include "tsc.h"
 
-#include "ctype.h"
 #include "string.h"
 
 #include "config.h"
@@ -91,8 +90,6 @@ static uint64_t     attributed;
 static uint64_t     ambiguous;
 static uint64_t     unattributed;
 static bool         board_names;
-static int          first_dimm;     // first socket number in Intel names
-static int          channel_rule;   // ARL letter: 0 = same, 1 = swapped, -1 = n/a
 static bool         show_bios_name;
 static bool         show_serial;
 
@@ -335,113 +332,6 @@ static void build_model(void)
             slots[i + half] = slot;
         }
     }
-}
-
-// Board marking ("A1") of a socket named by channel and DIMM number only.
-// Forms: "DIMM 1" in bank "CHANNEL A", "[ControllerN-]ChannelA-DIMM1", "DIMMB2".
-static bool board_name(const dmi_slot_info_t *dmi, char *name)
-{
-    const char *str = dmi->locator;
-    int len = strlen(dmi->bank);
-    int controller = -1;
-    int first = 0;
-
-    name[0] = '\0';
-    if (strncmp(str, "Controller", 10) == 0 && str[10] >= '0' && str[10] <= '9' && str[11] == '-') {
-        controller = str[10] - '0';
-        str += 12;
-    }
-    if (strncmp(str, "Channel", 7) == 0 && str[7] != '\0' && str[8] == '-') {
-        name[0] = str[7] + ((controller > 0) ? controller : 0);
-        first = first_dimm;
-        str += 9;
-        if (channel_rule < 0) {
-            return false;
-        }
-        if (channel_rule > 0 && (name[0] == 'A' || name[0] == 'B')) {
-            name[0] ^= 'A' ^ 'B';
-        }
-    }
-    if (strncmp(str, "DIMM", 4) != 0) {
-        return false;
-    }
-    const char *digit = str + ((str[4] == ' ') ? 5 : 4);
-    if (name[0] == '\0' && digit[0] >= 'A' && digit[0] <= 'Z') {
-        name[0] = *digit++;
-        first = 1;
-    } else if (name[0] == '\0' && controller >= 0) {
-        name[0] = 'A' + controller;
-        first = first_dimm;
-    }
-    if (digit[0] < '0' || digit[0] > '8' || digit[1] != '\0') {
-        return false;
-    }
-    if (name[0] == '\0') {
-        while (len > 0 && dmi->bank[len - 1] == ' ') {
-            len--;
-        }
-        if (len < 9 || strncmp(dmi->bank + len - 9, "CHANNEL ", 8) != 0) {
-            return false;
-        }
-        name[0] = dmi->bank[len - 1];
-    }
-    if (name[0] < 'A' || name[0] > 'Z') {
-        return false;
-    }
-    name[1] = digit[0] + 1 - first;
-    name[2] = '\0';
-    return true;
-}
-
-// Compares the start of the board manufacturer name (SMBIOS), given in upper case.
-static bool board_vendor(const char *start)
-{
-    const char *vendor, *product;
-
-    get_smbios_board_info(&vendor, &product);
-    if (vendor == NULL) {
-        return false;
-    }
-    while (*start != '\0') {
-        if (toupper(*vendor++) != *start++) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// The board markings are used when every socket has one and no two are the same.
-static bool check_board_names(void)
-{
-    char name[MAX_SLOTS][3];
-    bool zero = false;
-
-    // LGA1851 ChannelB: A1/A2 on ASUS, ASRock; B1/B2 on Gigabyte, MSI, Biostar.
-    channel_rule = 0;
-    if (imc.family == IMC_ARL) {
-        if (board_vendor("ASUS") || board_vendor("ASROCK")) {
-            channel_rule = 1;
-        } else if (!board_vendor("GIGABYTE") && !board_vendor("MICRO-STAR") && !board_vendor("MSI")
-                   && !board_vendor("BIOSTAR")) {
-            channel_rule = -1;
-        }
-    }
-
-    first_dimm = 0;
-    for (int i = 0; i < num_slots; i++) {
-        if (slots[i].dmi < 0 || !board_name(&dmi_slot_info[slots[i].dmi], name[i])) {
-            return false;
-        }
-        zero |= (name[i][1] == '1');
-        for (int j = 0; j < i; j++) {
-            if (name[i][0] == name[j][0] && name[i][1] == name[j][1]) {
-                return false;
-            }
-        }
-    }
-    // The Intel names count from 1 on some boards: no socket has the number 0.
-    first_dimm = zero ? 0 : 1;
-    return num_slots > 0;
 }
 
 static const char *slot_bank(int i)

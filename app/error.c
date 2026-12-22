@@ -37,6 +37,12 @@
 #define USB_WORKAROUND 1
 #endif
 
+#if TESTWORD_WIDTH > 32
+#define COL_DIMM    75
+#else
+#define COL_DIMM    70
+#endif
+
 //------------------------------------------------------------------------------
 // Types
 //------------------------------------------------------------------------------
@@ -74,6 +80,8 @@ typedef struct {
 static error_mode_t     last_error_mode = ERROR_MODE_NONE;
 
 static error_info_t     error_info;
+
+static uint64_t         listed_errors;  // error count of the per-DIMM list
 
 //------------------------------------------------------------------------------
 // Public Variables
@@ -153,6 +161,25 @@ static bool update_error_info(testword_t page, testword_t offset, uintptr_t addr
     return update_stats;
 }
 
+// The error count of each module, under the pinned messages of the summary.
+// Not inlined: error_update() is on the deepest AP stack path.
+static __attribute__((noinline)) void display_dimm_errors(void)
+{
+    const char *name;
+    uint64_t count;
+    int row = 5;
+
+    display_pinned_message(row, 1, "       Errors per DIMM:");
+    for (int i = 0; i < DIMM_ERR_ROWS; i++) {
+        if (dimm_err_row(i, &name, &count)) {
+            display_pinned_message(row, 25, "%-6s%-12u", name, (uintptr_t)count);
+            row++;
+        }
+    }
+    // A pair takes the place of its two modules.
+    clear_screen_region(ROW_MESSAGE_T + row, 25, ROW_MESSAGE_B, 42);
+}
+
 static void common_err(error_type_t type, uintptr_t addr, testword_t good, testword_t bad, uint8_t flags)
 {
     // Lock order: error_mutex, then ui_mutex. The ISR trylocks both, so a fault in here still
@@ -166,6 +193,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
     if (new_header) {
         clear_message_area();
         badram_init();
+        listed_errors = 0;
     }
     last_error_mode = error_mode;
 
@@ -197,6 +225,9 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
         new_badram = badram_insert(page, offset);
     }
 
+    // NULL without a decoder: no DIMM column.
+    const char *dimm = memctrl_decode_on() ? DIMM_NAME_NONE : NULL;
+
     if (new_address) {
         if (type == CECC_ERROR) {
             if ((error_count_cecc + ecc_status.count) < 999999) {
@@ -206,7 +237,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             if (error_count < ERROR_LIMIT) {
                 error_count++;
                 if (flags & ERR_LOCATE) {
-                    dimm_err_insert(((uint64_t)page << PAGE_SHIFT) | offset);
+                    dimm = dimm_err_insert(((uint64_t)page << PAGE_SHIFT) | offset);
                 }
             }
             if (test_list[test_num].errors < INT_MAX) {
@@ -214,7 +245,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             }
         }
         static const char * const log_type[] = { "addr", "data", "parity", "uecc", "ecc" };
-        serial_log_error(log_type[type], page, offset, good, bad);
+        serial_log_error(log_type[type], page, offset, good, bad, dimm);
     }
 
     switch (error_mode) {
@@ -276,17 +307,23 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             break;
         }
         if (new_header) {
+            set_foreground_colour(BOLD + WHITE);
 #if TESTWORD_WIDTH > 32
             //                  columns:  0---------1---------2---------3---------4---------5---------6---------7---------
-            display_pinned_message(0, 0, "pCPU  Pass  Test  Failing Address        Expected          Found           ");
-            display_pinned_message(1, 0, "----  ----  ----  ---------------------  ----------------  ----------------");
-            //                  fields:    NN   NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXXXXXXXXXX  XXXXXXXXXXXXXXXX
+            display_pinned_message(0, 0, "CPU  Pass  Test  Failing Address        Expected          Found           ");
+            display_pinned_message(1, 0, "---  ----  ----  ---------------------  ----------------  ----------------");
+            //                  fields:   NNN  NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXXXXXXXXXX  XXXXXXXXXXXXXXXX
 #else
             //                  columns:  0---------1---------2---------3---------4---------5---------6---------7---------
-            display_pinned_message(0, 0, "pCPU  Pass  Test  Failing Address        Expected  Found     Err Bits");
-            display_pinned_message(1, 0, "----  ----  ----  ---------------------  --------  --------  --------");
-            //                  fields:    NN   NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXX  XXXXXXXX  XXXXXXXX
+            display_pinned_message(0, 0, "CPU  Pass  Test  Failing Address        Expected  Found     Err Bits");
+            display_pinned_message(1, 0, "---  ----  ----  ---------------------  --------  --------  --------");
+            //                  fields:   NNN  NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXX  XXXXXXXX  XXXXXXXX
 #endif
+            if (dimm) {
+                display_pinned_message(0, COL_DIMM, "DIMM");
+                display_pinned_message(1, COL_DIMM, "----");
+            }
+            set_foreground_colour(WHITE);
         }
         if (new_address) {
             // Only the master CPU may poll the keyboard: polling from other
@@ -296,27 +333,30 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             }
             scroll();
 
-            set_foreground_colour(BOLD + YELLOW);
+            set_foreground_colour(BOLD + WHITE);
 
-            display_scrolled_message(0, " %2i   %4i   %2i   %09x%03x (%kB)",
+            display_scrolled_message(0, "%3i  %4i   %2i   %09x%03x (%kB)",
                                      type != CECC_ERROR ? smp_my_cpu_num() : ecc_status.core,
                                      pass_num, test_num, page, offset, page << 2);
+            if (dimm) {
+                prints(scroll_message_row, COL_DIMM, dimm);
+            }
 
             if (type == PARITY_ERROR) {
-                display_scrolled_message(41, "%s", "Parity error detected near this address");
+                display_scrolled_message(40, "%s", "Parity error detected near this address");
             } else if (type == CECC_ERROR) {
-                display_scrolled_message(41, "%s%2i", "Correctable ECC Error - CH#", ecc_status.channel);
+                display_scrolled_message(40, "%s%2i", "Correctable ECC Error - CH#", ecc_status.channel);
             } else {
 #if TESTWORD_WIDTH > 32
-                display_scrolled_message(41, "%016x  %016x", good, bad);
+                display_scrolled_message(40, "%016x  %016x", good, bad);
 #else
-                display_scrolled_message(41, "%08x  %08x  %08x  %i", good, bad, xor, error_count);
+                display_scrolled_message(40, "%08x  %08x  %08x", good, bad, xor);
 #endif
                 // Reprint in red the digits of Found that differ.
                 set_foreground_colour(BOLD + RED);
                 for (int i = 0; i < TESTWORD_DIGITS; i++) {
                     if (xor >> (4 * i) & 0xf) {
-                        int col = 41 + 2 * TESTWORD_DIGITS + 1 - i;
+                        int col = 40 + 2 * TESTWORD_DIGITS + 1 - i;
                         print_char(scroll_message_row, col, shadow_buffer[scroll_message_row][col].ch);
                     }
                 }
@@ -425,11 +465,18 @@ void error_update(void)
                                    test_list[test_num].errors == INT_MAX ? '>' : ' ',
                                    test_list[test_num].errors);
         }
+        // Only after a new error: the FAIL banner may cover the list.
+        if (error_mode == ERROR_MODE_SUMMARY && error_count != listed_errors && memctrl_decode_on()) {
+            listed_errors = error_count;
+            display_dimm_errors();
+        }
         display_error_count();
 
         // Only fail if error is uncorrected
         if (error_count > 0) {
+            set_foreground_colour(BOLD + RED);
             display_status("Failed!");
+            set_foreground_colour(WHITE);
         }
 
         if (enable_tty) {

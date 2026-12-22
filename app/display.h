@@ -247,14 +247,11 @@ typedef struct {
 #define display_pass_count(count) \
     printi(ROW_COUNTS, 51, count, 0, false, true)
 
-#define display_err_count_without_ecc(count) \
-    printi(ROW_COUNTS, 68, count, 0, false, true)
+#define display_err_count(count) \
+    printi(ROW_COUNTS, ecc_status.ecc_enabled ? 62 : 68, count, 0, false, true)
 
-#define display_err_count_with_ecc(count_err, count_ecc) \
-    { \
-        printi(ROW_COUNTS, 62, count_err, 0, false, true); \
-        printi(ROW_COUNTS, 74, count_ecc, 0, false, true); \
-    }
+#define display_ecc_count(count) \
+    printi(ROW_COUNTS, 74, count, 0, false, true)
 
 #define clear_message_area() \
     { \
