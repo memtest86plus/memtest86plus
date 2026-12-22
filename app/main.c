@@ -511,6 +511,10 @@ static void global_init(void)
     if (fdt_platform.cpus_truncated) {
         trace(0, "WARNING: too many CPUs in the device tree, some are not used");
     }
+    if (fdt_platform.exceptions_unusable) {
+        trace(0, "WARNING: the firmware refused to change the exception mode, so an");
+        trace(0, "         exception or uncorrectable memory error will stop the machine");
+    }
 #endif
     if (acpi_config.rsdp_addr != 0) {
         trace(0, "ACPI RSDP (v%u.%u) found in %s at %0*x", acpi_config.ver_maj, acpi_config.ver_min, rsdp_source, 2*sizeof(uintptr_t), acpi_config.rsdp_addr);

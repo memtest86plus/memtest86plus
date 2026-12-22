@@ -46,6 +46,7 @@ typedef struct {
     fdt_memory_region_t memory_region[FDT_MAX_MEMORY_REGIONS];
     bool        memory_truncated;           // there was more memory than we could record
     bool        cpus_truncated;             // there were more CPU threads than we could record
+    bool        exceptions_unusable;        // the firmware wouldn't have exceptions taken in little-endian mode
 } fdt_platform_t;
 
 extern fdt_platform_t fdt_platform;

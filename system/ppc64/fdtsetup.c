@@ -528,8 +528,11 @@ void fdt_setup(uintptr_t fdt_addr)
     temp_scan_device_tree(fdt);
 
     // Our exception handlers are little-endian code. All the other CPUs are
-    // still held by the firmware, as this call requires.
-    (void)opal_reinit_cpus(OPAL_REINIT_CPUS_HILE_LE);
+    // still held by the firmware, as this call requires. If it fails, an
+    // exception will run them as big-endian code, which won't get far.
+    if (opal_reinit_cpus(OPAL_REINIT_CPUS_HILE_LE) != OPAL_SUCCESS) {
+        fdt_platform.exceptions_unusable = true;
+    }
 
     // Prepare to run with address translation on, with all RAM (including
     // the reserved parts, which hold the firmware and the device tree)
