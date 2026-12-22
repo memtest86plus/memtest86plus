@@ -165,12 +165,12 @@ static bool is_under_test(uintptr_t addr)
     return false;
 }
 
-// Arranges to carry on after the interrupted instruction. An instruction
-// that takes an exception changes nothing, so if it is a load that also
-// updates its base register, that update is made here. Without it, a loop
-// that steps through memory with such loads would read the same address
-// again on every remaining iteration.
-static void skip_instruction(struct trap_regs *trap_regs)
+// Works out which address the interrupted instruction was reading or writing,
+// from the instruction itself and the values in the registers. This returns
+// false if it isn't a load or store that we know how to read. If the
+// instruction also updates its base register, update_reg is set to that
+// register's number, and to -1 otherwise.
+static bool decode_access(const struct trap_regs *trap_regs, uint64_t *addr, int *update_reg)
 {
     uint32_t insn = *(const uint32_t *)trap_regs->srr0;
 
@@ -178,24 +178,13 @@ static void skip_instruction(struct trap_regs *trap_regs)
     int ra     = (insn >> 16) & 0x1F;
     int rb     = (insn >> 11) & 0x1F;
 
+    // A base register number of 0 means no base register.
+    uint64_t base   = ra != 0 ? trap_regs->r[ra] : 0;
     bool     update = false;
-    uint64_t offset = 0;
 
-    switch (opcode) {
-      case 33:  // lwzu
-      case 35:  // lbzu
-      case 41:  // lhzu
-      case 43:  // lhau
-      case 49:  // lfsu
-      case 51:  // lfdu
-        update = true;
-        offset = (int16_t)insn;
-        break;
-      case 58:  // ld, ldu, lwa
-        update = (insn & 0x3) == 1;
-        offset = (int16_t)(insn & 0xFFFC);
-        break;
-      case 31:
+    if (opcode == 31) {
+        // The loads and stores with this opcode all add two registers to
+        // make the address. This includes the vector ones.
         switch ((insn >> 1) & 0x3FF) {
           case 53:  // ldux
           case 55:  // lwzux
@@ -205,20 +194,33 @@ static void skip_instruction(struct trap_regs *trap_regs)
           case 375: // lhaux
           case 567: // lfsux
           case 631: // lfdux
+          case 181: // stdux
+          case 183: // stwux
+          case 247: // stbux
+          case 439: // sthux
+          case 695: // stfsux
+          case 759: // stfdux
             update = true;
-            offset = trap_regs->r[rb];
             break;
           default:
             break;
         }
-        break;
-      default:
-        break;
+        *addr = base + trap_regs->r[rb];
+    } else if (opcode >= 32 && opcode <= 55) {
+        // lwz to stfdu: a register and a 16-bit offset. The odd numbered
+        // ones are the forms with update, except for stmw.
+        update = (opcode & 1) != 0 && opcode != 47;
+        *addr  = base + (int16_t)insn;
+    } else if (opcode == 58 || opcode == 62) {
+        // ld, ldu, lwa, std, stdu: as above, but the bottom two bits of the
+        // offset say which instruction it is.
+        update = (insn & 0x3) == 1;
+        *addr  = base + (int16_t)(insn & 0xFFFC);
+    } else {
+        return false;
     }
-    if (update) {
-        trap_regs->r[ra] += offset;
-    }
-    trap_regs->srr0 += 4;
+    *update_reg = (update && ra != 0) ? ra : -1;
+    return true;
 }
 
 // If the exception is a machine check caused by reading memory that has an
@@ -240,14 +242,29 @@ static bool handle_memory_error(struct trap_regs *trap_regs)
     if (trap_regs->srr0 < (uintptr_t)_start || trap_regs->srr0 >= (uintptr_t)_end) {
         return false;
     }
+    // The CPU doesn't give us the address of the memory for this kind of
+    // machine check (DAR is not set), so work it out from the instruction.
+    uint64_t addr;
+    int update_reg;
+    if (!decode_access(trap_regs, &addr, &update_reg)) {
+        return false;
+    }
     // Only carry on from an error in the memory being tested. An error
     // anywhere else has corrupted the program's own data, and may have been
     // found while this CPU held the locks that reporting it needs.
-    if (!is_under_test(trap_regs->dar)) {
+    if (!is_under_test(addr)) {
         return false;
     }
-    uecc_error(trap_regs->dar);
-    skip_instruction(trap_regs);
+    uecc_error(addr);
+
+    // Carry on after the instruction. An instruction that takes an exception
+    // changes nothing, so if it also updates its base register, make that
+    // update here. Without it, a loop that steps through memory with such
+    // instructions would use the same address on every remaining iteration.
+    if (update_reg >= 0) {
+        trap_regs->r[update_reg] = addr;
+    }
+    trap_regs->srr0 += 4;
     return true;
 }
 
