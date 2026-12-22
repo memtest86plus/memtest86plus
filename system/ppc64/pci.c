@@ -447,14 +447,20 @@ static uint64_t alloc_memory(host_bridge_t *bridge, uint64_t size)
 // passes on accesses to the given region of 32-bit PCI memory space.
 static void open_bridges(int index, uint64_t pci_addr, uint64_t size)
 {
+    const host_bridge_t *host_bridge = &host_bridges[devices[index].host_bridge];
+
     uint64_t region_start = pci_addr & ~(uint64_t)(BRIDGE_WINDOW_ALIGN - 1);
     uint64_t region_last  = (pci_addr + size - 1) | (BRIDGE_WINDOW_ALIGN - 1);
 
     for (int bridge = devices[index].parent; bridge >= 0; bridge = devices[bridge].parent) {
         uint64_t window_start = (uint64_t)(device_read(bridge, PCI_MEM_BASE_REG,  2) & 0xfff0) << 16;
         uint64_t window_last  = (uint64_t)(device_read(bridge, PCI_MEM_LIMIT_REG, 2) & 0xfff0) << 16 | 0xfffff;
-        if (window_start > window_last) {
-            // It had no window, so give it one that is just the region.
+        if (window_start > window_last || window_start < host_bridge->mem32.pci_addr) {
+            // It had no window, so give it one that is just the region. A
+            // window that starts below the 32-bit memory space counts as
+            // none: a bridge that has been reset has one at address 0, and
+            // making that bigger would have the bridge keep to itself the
+            // addresses its devices use to access memory.
             window_start = region_start;
             window_last  = region_last;
         } else if (region_start < window_start || region_last > window_last) {
