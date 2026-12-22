@@ -62,6 +62,11 @@
 
 #define CONSOLE_WRITE_RETRIES   100000
 
+// The longest we wait for the firmware to reset a PCI slot and retrain its
+// link.
+
+#define PCI_SLOT_TIMEOUT_MS     30000
+
 //------------------------------------------------------------------------------
 // Variables
 //------------------------------------------------------------------------------
@@ -220,10 +225,17 @@ bool opal_pci_reset_tables(uint64_t phb_id)
 
 // Waits for the firmware to finish what it is doing to a PCI slot. A positive
 // status is the time to wait, in milliseconds, before asking it to carry on.
+// Gives up, returning that status, if that takes too long altogether.
 static int64_t wait_for_pci_slot(uint64_t phb_id, int64_t status)
 {
-    for (int i = 0; status > 0 && i < 1000; i++) {
-        usleep(1000 * (status < 1000 ? status : 1000));
+    int64_t time_left = PCI_SLOT_TIMEOUT_MS;
+    while (status > 0 && time_left > 0) {
+        int64_t delay = status < time_left ? status : time_left;
+        if (delay > 1000) {
+            delay = 1000;
+        }
+        usleep(1000 * delay);
+        time_left -= delay;
         status = opal_call(phb_id, 0, 0, 0, 0, 0, 0, OPAL_PCI_POLL);
     }
     return status;
