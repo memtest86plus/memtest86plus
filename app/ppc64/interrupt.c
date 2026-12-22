@@ -310,8 +310,8 @@ void interrupt(struct trap_regs *trap_regs)
     clear_screen_region(ROW_FOOTER, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
     prints(ROW_FOOTER, 0, "Press any key to reboot...");
 
-    // The firmware console is the only display on this architecture, and
-    // nothing else will update it now.
+    // The firmware console may be the only display, and nothing else will
+    // update it now.
     if (enable_tty || enable_tty_log) {
         tty_full_redraw();
     }

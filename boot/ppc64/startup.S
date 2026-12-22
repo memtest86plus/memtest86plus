@@ -10,12 +10,14 @@
 // to a flattened device tree in r3. The APs are entered at startup64, by an
 // OPAL firmware call, with their hardware ID in r3. In both cases the CPU is
 // in hypervisor real mode (address translation off, so all physical memory
-// is directly addressable) and in BIG-ENDIAN mode, so the first thing to do
-// is to switch to little-endian mode. After each program relocation, all
+// is directly addressable). The firmware enters us in BIG-ENDIAN mode, and
+// kexec may enter us in either mode, so the first thing to do is to make
+// sure we are in little-endian mode. After each program relocation, all
 // CPUs re-enter at startup.
 //
-// We stay in real mode throughout, so there are no page tables to set up.
-// The CPU number is kept in r13, which the C code is compiled not to use.
+// Where the CPU supports it, we then turn address translation on, with all
+// memory mapped at its own address (see system/ppc64/mmu.h). The CPU number
+// is kept in r13, which the C code is compiled not to use.
 //
 
 #define __ASSEMBLY__

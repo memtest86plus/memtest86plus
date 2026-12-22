@@ -20,7 +20,8 @@ else
 endif
 
 # r13 holds the CPU number (see boot/ppc64/startup.S), so the compiler must
-# not use it. The vector facilities are not enabled by the startup code.
+# not use it. It must not use the vector registers either: they are left to
+# the test kernels that are written with vector instructions.
 ARCH_FLAGS = -mcpu=power8 -mtune=power9 -mlittle-endian -mabi=elfv2
 
 CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow $(ARCH_FLAGS) -DARCH_BITS=64 \

@@ -1046,8 +1046,8 @@ void config_init(void)
     power_save = POWER_SAVE_HIGH;
 
 #if defined(__powerpc64__)
-    // There is no screen on this architecture, so use the firmware console
-    // even if no console option is given.
+    // There may be no screen we can use on this architecture, so use the
+    // firmware console even if no console option is given.
     enable_tty = true;
 #endif
 

@@ -536,7 +536,9 @@ void fdt_setup(uintptr_t fdt_addr)
 
     // Prepare to run with address translation on, with all RAM (including
     // the reserved parts, which hold the firmware and the device tree)
-    // identity mapped. The startup code turns it on.
+    // identity mapped. The startup code turns it on. A POWER9 has to be
+    // put into radix mode by the firmware first. Later CPUs don't, and the
+    // firmware does nothing for them, so the result doesn't matter.
     if (mmu_init()) {
         (void)opal_reinit_cpus(OPAL_REINIT_CPUS_MMU_RADIX);
         for (int i = 0; i < num_ram_ranges; i++) {
