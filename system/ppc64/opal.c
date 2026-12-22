@@ -107,8 +107,12 @@ void opal_console_write_string(const char *str)
 {
     if (!opal_available()) return;
 
+    // Once the console has stopped taking output, don't wait for it again
+    // on every string we are given, just see if it has started again.
+    static bool stalled = false;
+
     size_t length = strlen(str);
-    int retries = CONSOLE_WRITE_RETRIES;
+    int retries = stalled ? 1 : CONSOLE_WRITE_RETRIES;
     while (length > 0) {
         // The length is passed, and the number of bytes written returned,
         // by reference in big-endian form.
@@ -127,8 +131,10 @@ void opal_console_write_string(const char *str)
         }
         if (length > 0) {
             if (written > 0) {
+                stalled = false;
                 retries = CONSOLE_WRITE_RETRIES;
             } else if (--retries == 0) {
+                stalled = true;
                 return;
             }
             opal_poll_events();
