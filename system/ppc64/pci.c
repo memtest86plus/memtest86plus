@@ -100,7 +100,6 @@ typedef struct {
 typedef struct {
     uint64_t    opal_id;
     window_t    mem32;
-    window_t    mem64;
     uint64_t    alloc_limit;    // the end of the part of mem32 we allocate from
     uint64_t    alloc_next;     // the end of the next region to be allocated
     int32_t     reserved_pe;    // the group number the firmware keeps for itself, or -1
@@ -129,7 +128,6 @@ typedef struct {
     uint32_t        reserved_pe;
     const uint8_t  *ranges;
     uint32_t        ranges_size;
-    window_t        mem64;
     bool            has_reg;
     uint32_t        reg;
     bool            has_vendor_id;
@@ -196,7 +194,6 @@ static int add_host_bridge(const node_info_t *node)
     host_bridge_t *bridge = &host_bridges[num_host_bridges];
     bridge->opal_id     = node->opal_id;
     bridge->mem32       = mem32;
-    bridge->mem64       = node->mem64;
     bridge->alloc_limit = (mem32.pci_addr + mem32.size) & ~(uint64_t)(BRIDGE_WINDOW_ALIGN - 1);
     bridge->alloc_next  = bridge->alloc_limit;
     bridge->reserved_pe = node->has_reserved_pe ? (int32_t)node->reserved_pe : -1;
@@ -272,10 +269,6 @@ static void handle_property(const fdt_walk_t *walk, node_info_t *node)
     } else if (str_equal(name, "ranges")) {
         node->ranges      = walk->data;
         node->ranges_size = walk->size;
-    } else if (str_equal(name, "ibm,opal-m64-window") && walk->size == 24) {
-        node->mem64.pci_addr = fdt_read64(walk->data);
-        node->mem64.cpu_addr = fdt_read64(walk->data + 8);
-        node->mem64.size     = fdt_read64(walk->data + 16);
     } else if (str_equal(name, "reg") && walk->size >= 4) {
         node->has_reg = true;
         node->reg     = fdt_read32(walk->data);
@@ -408,10 +401,14 @@ static uintptr_t enable_memory(int index, int bar_reg, uintptr_t wanted_size, bo
         region_size = wanted_size;
     }
 
+    // The region needs an address if it has none, and a new one if the one
+    // it has isn't in the 32-bit memory space. Whatever ran before us may
+    // have put it in the host bridge's 64-bit memory space, which can't be
+    // used after the reset of the host bridge's tables in enable_dma().
     uint64_t pci_addr = (uint64_t)bar_high << 32 | (bar & ~(uint32_t)PCI_BAR_FLAGS_MASK);
     uint64_t cpu_addr = 0;
     bool usable = size_mask != 0;
-    if (usable && (pci_addr == 0 || reassign)) {
+    if (usable && (pci_addr == 0 || reassign || !translate(&host_bridge->mem32, pci_addr, region_size, &cpu_addr))) {
         pci_addr = alloc_memory(host_bridge, region_size);
         if (pci_addr != 0) {
             device_write(index, bar_reg, 4, pci_addr | (bar & PCI_BAR_FLAGS_MASK));
@@ -425,7 +422,7 @@ static uintptr_t enable_memory(int index, int bar_reg, uintptr_t wanted_size, bo
     if (usable) {
         if (translate(&host_bridge->mem32, pci_addr, region_size, &cpu_addr)) {
             open_bridges(index, pci_addr, region_size);
-        } else if (!translate(&host_bridge->mem64, pci_addr, region_size, &cpu_addr)) {
+        } else {
             usable = false;
         }
     }
