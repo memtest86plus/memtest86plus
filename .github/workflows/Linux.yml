@@ -83,9 +83,8 @@ jobs:
             make -j 2 CC=aarch64-linux-gnu-gcc LD=aarch64-linux-gnu-ld OBJCOPY=aarch64-linux-gnu-objcopy iso
             exit 0
           elif [ ${{ matrix.arch }} == 'ppc64le' ]; then
-            # The image is a plain ELF file: there is no ISO image for this architecture.
             cd build/ppc64le
-            make -j 2 CC=powerpc64le-linux-gnu-gcc LD=powerpc64le-linux-gnu-ld OBJCOPY=powerpc64le-linux-gnu-objcopy
+            make -j 2 CC=powerpc64le-linux-gnu-gcc LD=powerpc64le-linux-gnu-ld OBJCOPY=powerpc64le-linux-gnu-objcopy iso
             exit 0
           fi
           make -j 2 CC="${{matrix.compiler}}" iso
