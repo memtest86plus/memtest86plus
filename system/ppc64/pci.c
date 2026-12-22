@@ -481,6 +481,26 @@ static void open_bridges(int index, uint64_t pci_addr, uint64_t size)
             device_write(bridge, PCI_MEM_BASE_REG,  2, (window_start >> 16) & 0xfff0);
             device_write(bridge, PCI_MEM_LIMIT_REG, 2, (window_last  >> 16) & 0xfff0);
         }
+        // A bridge that has been reset has its other window, the one for
+        // prefetchable memory, at address 0 too. Close it, for the reason
+        // given above. One that the firmware set up is left as it is.
+        uint32_t pref_base  = device_read(bridge, PCI_PREF_BASE_REG,  2);
+        uint32_t pref_limit = device_read(bridge, PCI_PREF_LIMIT_REG, 2);
+        uint64_t pref_start = (uint64_t)(pref_base  & 0xfff0) << 16;
+        uint64_t pref_last  = (uint64_t)(pref_limit & 0xfff0) << 16 | 0xfffff;
+        if ((pref_base & PCI_PREF_TYPE_MASK) == PCI_PREF_TYPE_64BIT) {
+            pref_start |= (uint64_t)device_read(bridge, PCI_PREF_BASE_HIGH_REG,  4) << 32;
+            pref_last  |= (uint64_t)device_read(bridge, PCI_PREF_LIMIT_HIGH_REG, 4) << 32;
+        }
+        if (pref_start <= pref_last && pref_start < host_bridge->mem32.pci_addr) {
+            // A base above the limit means no window.
+            device_write(bridge, PCI_PREF_BASE_REG,  2, 0xfff0);
+            device_write(bridge, PCI_PREF_LIMIT_REG, 2, 0x0000);
+            if ((pref_base & PCI_PREF_TYPE_MASK) == PCI_PREF_TYPE_64BIT) {
+                device_write(bridge, PCI_PREF_BASE_HIGH_REG,  4, 0);
+                device_write(bridge, PCI_PREF_LIMIT_HIGH_REG, 4, 0);
+            }
+        }
         uint32_t command = device_read(bridge, PCI_COMMAND_REG, 2);
         device_write(bridge, PCI_COMMAND_REG, 2, command | PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
     }
