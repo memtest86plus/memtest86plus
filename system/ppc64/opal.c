@@ -134,14 +134,14 @@ void opal_console_write_string(const char *str)
         } else if (status != OPAL_BUSY && status != OPAL_BUSY_EVENT) {
             return;
         }
+        if (written > 0) {
+            stalled = false;
+            retries = CONSOLE_WRITE_RETRIES;
+        } else if (--retries == 0) {
+            stalled = true;
+            return;
+        }
         if (length > 0) {
-            if (written > 0) {
-                stalled = false;
-                retries = CONSOLE_WRITE_RETRIES;
-            } else if (--retries == 0) {
-                stalled = true;
-                return;
-            }
             opal_poll_events();
         }
     }
