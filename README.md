@@ -106,7 +106,10 @@ file for OpenPOWER machines that use the OPAL (skiboot) firmware, such as the
 Raptor Talos II and Blackbird. It can be loaded with `kexec` from the
 Petitboot shell or from Linux (`kexec -l mt86plus` followed by `kexec -e`),
 or started directly by the firmware (for example with QEMU:
-`qemu-system-ppc64 -M powernv9 -nographic -kernel mt86plus`).
+`qemu-system-ppc64 -M powernv9 -nographic -kernel mt86plus`). Recent firmware
+locks down the kernel that the Petitboot shell runs on, and `kexec -l` then
+fails there with "Operation not permitted". Start Memtest86+ from the
+Petitboot menu instead, as described below.
 
 Type `make iso` to build a `memtest.iso` image as well. These machines' boot
 loader, Petitboot, looks on every disk it finds for a boot loader
