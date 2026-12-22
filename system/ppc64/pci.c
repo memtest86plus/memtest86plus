@@ -61,6 +61,10 @@
 #define PCI_BAR5_REG            0x24
 #define PCI_MEM_BASE_REG        0x20    // in a PCI-PCI bridge
 #define PCI_MEM_LIMIT_REG       0x22    // in a PCI-PCI bridge
+#define PCI_PREF_BASE_REG       0x24    // in a PCI-PCI bridge
+#define PCI_PREF_LIMIT_REG      0x26    // in a PCI-PCI bridge
+#define PCI_PREF_BASE_HIGH_REG  0x28    // in a PCI-PCI bridge
+#define PCI_PREF_LIMIT_HIGH_REG 0x2c    // in a PCI-PCI bridge
 
 #define PCI_COMMAND_IO          0x1
 #define PCI_COMMAND_MEMORY      0x2
@@ -70,6 +74,9 @@
 #define PCI_BAR_TYPE_MASK       0x6
 #define PCI_BAR_TYPE_64BIT      0x4
 #define PCI_BAR_FLAGS_MASK      0xf
+
+#define PCI_PREF_TYPE_MASK      0xf
+#define PCI_PREF_TYPE_64BIT     0x1
 
 #define PCI_RANGE_TYPE_MASK     0x03000000
 #define PCI_RANGE_TYPE_MEM32    0x02000000
@@ -102,6 +109,8 @@ typedef struct {
     window_t    mem32;
     uint64_t    alloc_limit;    // the end of the part of mem32 we allocate from
     uint64_t    alloc_next;     // the end of the next region to be allocated
+    uint64_t    alloc_floor;    // the end of the part of mem32 that was already in use
+    bool        alloc_ready;    // alloc_floor has been found
     int32_t     reserved_pe;    // the group number the firmware keeps for itself, or -1
     bool        dma_tried;
     bool        dma_enabled;    // its devices can access memory
@@ -196,6 +205,8 @@ static int add_host_bridge(const node_info_t *node)
     bridge->mem32       = mem32;
     bridge->alloc_limit = (mem32.pci_addr + mem32.size) & ~(uint64_t)(BRIDGE_WINDOW_ALIGN - 1);
     bridge->alloc_next  = bridge->alloc_limit;
+    bridge->alloc_floor = mem32.pci_addr;
+    bridge->alloc_ready = false;
     bridge->reserved_pe = node->has_reserved_pe ? (int32_t)node->reserved_pe : -1;
     bridge->dma_tried   = false;
     bridge->dma_enabled = false;
@@ -335,16 +346,106 @@ static bool translate(const window_t *window, uint64_t pci_addr, uint64_t size, 
     return true;
 }
 
+// Returns the size of the memory region described by a base address register
+// whose current value is given, or 0 if it doesn't describe one. The device
+// must not be responding to memory accesses when this is called.
+static uint64_t probe_region_size(int index, int bar_reg, uint32_t bar)
+{
+    device_write(index, bar_reg, 4, 0xFFFFFFFF);
+    uint32_t size_mask = device_read(index, bar_reg, 4) & ~(uint32_t)PCI_BAR_FLAGS_MASK;
+    device_write(index, bar_reg, 4, bar);
+
+    return size_mask != 0 ? (uint32_t)(~size_mask + 1) : 0;
+}
+
+// Notes that a range of PCI memory addresses is in use, if it is in the
+// space a host bridge allocates from.
+static void note_used_memory(host_bridge_t *bridge, uint64_t start, uint64_t end)
+{
+    if (start < end && start < bridge->alloc_limit && end > bridge->alloc_floor) {
+        bridge->alloc_floor = end < bridge->alloc_limit ? end : bridge->alloc_limit;
+    }
+}
+
+// Finds how much of a host bridge's 32-bit PCI memory space is already in
+// use. Whatever ran before us may have given addresses to the devices. The
+// devices we see directly are normally just PCI-PCI bridges (root ports),
+// whose windows say which addresses are in use behind them.
+static void find_used_memory(host_bridge_t *bridge)
+{
+    int host_bridge = bridge - host_bridges;
+
+    for (int i = 0; i < num_devices; i++) {
+        if (devices[i].host_bridge != host_bridge || devices[i].parent >= 0) {
+            continue;
+        }
+        uint32_t header_type = device_read(i, PCI_HEADER_TYPE_REG, 1);
+        if (header_type == 0xFF) {
+            continue;
+        }
+        bool is_bridge = (header_type & PCI_HEADER_TYPE_MASK) == PCI_HEADER_TYPE_BRIDGE;
+        if (is_bridge) {
+            uint64_t start = (uint64_t)(device_read(i, PCI_MEM_BASE_REG,  2) & 0xfff0) << 16;
+            uint64_t last  = (uint64_t)(device_read(i, PCI_MEM_LIMIT_REG, 2) & 0xfff0) << 16 | 0xfffff;
+            note_used_memory(bridge, start, last + 1);
+
+            uint32_t pref_base  = device_read(i, PCI_PREF_BASE_REG,  2);
+            uint32_t pref_limit = device_read(i, PCI_PREF_LIMIT_REG, 2);
+            start = (uint64_t)(pref_base  & 0xfff0) << 16;
+            last  = (uint64_t)(pref_limit & 0xfff0) << 16 | 0xfffff;
+            if ((pref_base & PCI_PREF_TYPE_MASK) == PCI_PREF_TYPE_64BIT) {
+                start |= (uint64_t)device_read(i, PCI_PREF_BASE_HIGH_REG,  4) << 32;
+                last  |= (uint64_t)device_read(i, PCI_PREF_LIMIT_HIGH_REG, 4) << 32;
+            }
+            note_used_memory(bridge, start, last + 1);
+        }
+
+        // Its own regions.
+        uint32_t command = device_read(i, PCI_COMMAND_REG, 2);
+        int last_bar_reg = is_bridge ? PCI_BAR0_REG + 4 : PCI_BAR5_REG;
+        for (int bar_reg = PCI_BAR0_REG; bar_reg <= last_bar_reg; bar_reg += 4) {
+            uint32_t bar = device_read(i, bar_reg, 4);
+            if (bar == 0xFFFFFFFF || (bar & PCI_BAR_IO)) {
+                continue;
+            }
+            bool is_64bit = (bar & PCI_BAR_TYPE_MASK) == PCI_BAR_TYPE_64BIT;
+            uint64_t addr = bar & ~(uint32_t)PCI_BAR_FLAGS_MASK;
+            if (is_64bit && bar_reg < last_bar_reg) {
+                addr |= (uint64_t)device_read(i, bar_reg + 4, 4) << 32;
+            }
+            if (addr != 0) {
+                device_write(i, PCI_COMMAND_REG, 2, command & ~(uint32_t)(PCI_COMMAND_IO | PCI_COMMAND_MEMORY));
+                note_used_memory(bridge, addr, addr + probe_region_size(i, bar_reg, bar));
+                device_write(i, PCI_COMMAND_REG, 2, command);
+            }
+            if (is_64bit) {
+                bar_reg += 4;
+            }
+        }
+    }
+    bridge->alloc_ready = true;
+}
+
 // Allocates a region of a host bridge's 32-bit PCI memory space. We work
-// down from the top, as any regions that are already in use will have been
-// allocated from the bottom.
+// down from the top, and stop at the highest address that was already in
+// use. Each region is made up of whole bridge windows, so that the PCI-PCI
+// bridges on the way to one device needn't pass on another's addresses.
 static uint64_t alloc_memory(host_bridge_t *bridge, uint64_t size)
 {
-    if (size == 0 || (size & (size - 1)) != 0 || size > bridge->alloc_next) {
+    if (!bridge->alloc_ready) {
+        find_used_memory(bridge);
+    }
+    if (size == 0 || (size & (size - 1)) != 0) {
+        return 0;
+    }
+    if (size < BRIDGE_WINDOW_ALIGN) {
+        size = BRIDGE_WINDOW_ALIGN;
+    }
+    if (size > bridge->alloc_next) {
         return 0;
     }
     uint64_t addr = (bridge->alloc_next - size) & ~(size - 1);
-    if (addr < bridge->mem32.pci_addr || addr == 0) {
+    if (addr < bridge->alloc_floor || addr == 0) {
         return 0;
     }
     bridge->alloc_next = addr;
@@ -355,16 +456,33 @@ static uint64_t alloc_memory(host_bridge_t *bridge, uint64_t size)
 // passes on accesses to the given region of 32-bit PCI memory space.
 static void open_bridges(int index, uint64_t pci_addr, uint64_t size)
 {
-    const host_bridge_t *host_bridge = &host_bridges[devices[index].host_bridge];
+    uint64_t region_start = pci_addr & ~(uint64_t)(BRIDGE_WINDOW_ALIGN - 1);
+    uint64_t region_last  = (pci_addr + size - 1) | (BRIDGE_WINDOW_ALIGN - 1);
 
     for (int bridge = devices[index].parent; bridge >= 0; bridge = devices[bridge].parent) {
         uint64_t window_start = (uint64_t)(device_read(bridge, PCI_MEM_BASE_REG,  2) & 0xfff0) << 16;
-        uint64_t window_end   = (uint64_t)(device_read(bridge, PCI_MEM_LIMIT_REG, 2) & 0xfff0) << 16 | 0xfffff;
-        if (window_start > window_end || pci_addr < window_start || pci_addr + size - 1 > window_end) {
-            // Open it up to the whole of the space we allocate from. Any
-            // window it already had will have been within that.
-            device_write(bridge, PCI_MEM_BASE_REG,  2, (host_bridge->mem32.pci_addr >> 16) & 0xfff0);
-            device_write(bridge, PCI_MEM_LIMIT_REG, 2, ((host_bridge->alloc_limit - 1) >> 16) & 0xfff0);
+        uint64_t window_last  = (uint64_t)(device_read(bridge, PCI_MEM_LIMIT_REG, 2) & 0xfff0) << 16 | 0xfffff;
+        if (window_start > window_last) {
+            // It had no window, so give it one that is just the region.
+            window_start = region_start;
+            window_last  = region_last;
+        } else if (region_start < window_start || region_last > window_last) {
+            // A bridge has only one window, so make the one it had bigger.
+            // If another bridge beside this one has a window in between,
+            // they now overlap, which we have no way to avoid.
+            if (region_start < window_start) {
+                window_start = region_start;
+            }
+            if (region_last > window_last) {
+                window_last = region_last;
+            }
+        } else {
+            window_start = 0;
+            window_last  = 0;
+        }
+        if (window_last != 0) {
+            device_write(bridge, PCI_MEM_BASE_REG,  2, (window_start >> 16) & 0xfff0);
+            device_write(bridge, PCI_MEM_LIMIT_REG, 2, (window_last  >> 16) & 0xfff0);
         }
         uint32_t command = device_read(bridge, PCI_COMMAND_REG, 2);
         device_write(bridge, PCI_COMMAND_REG, 2, command | PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
@@ -392,11 +510,9 @@ static uintptr_t enable_memory(int index, int bar_reg, uintptr_t wanted_size, bo
     // memory accesses while its address is changed.
     uint32_t command = device_read(index, PCI_COMMAND_REG, 2);
     device_write(index, PCI_COMMAND_REG, 2, command & ~(uint32_t)(PCI_COMMAND_IO | PCI_COMMAND_MEMORY));
-    device_write(index, bar_reg, 4, 0xFFFFFFFF);
-    uint32_t size_mask = device_read(index, bar_reg, 4) & ~(uint32_t)PCI_BAR_FLAGS_MASK;
-    device_write(index, bar_reg, 4, bar);
+    uint64_t region_size = probe_region_size(index, bar_reg, bar);
 
-    uint64_t region_size = (uint32_t)(~size_mask + 1);
+    bool usable = region_size != 0;
     if (wanted_size > region_size) {
         region_size = wanted_size;
     }
@@ -407,7 +523,6 @@ static uintptr_t enable_memory(int index, int bar_reg, uintptr_t wanted_size, bo
     // used after the reset of the host bridge's tables in enable_dma().
     uint64_t pci_addr = (uint64_t)bar_high << 32 | (bar & ~(uint32_t)PCI_BAR_FLAGS_MASK);
     uint64_t cpu_addr = 0;
-    bool usable = size_mask != 0;
     if (usable && (pci_addr == 0 || reassign || !translate(&host_bridge->mem32, pci_addr, region_size, &cpu_addr))) {
         pci_addr = alloc_memory(host_bridge, region_size);
         if (pci_addr != 0) {
