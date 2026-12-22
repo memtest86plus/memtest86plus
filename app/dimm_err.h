@@ -73,9 +73,4 @@ extern bool board_names;
  */
 bool board_name(const dmi_slot_info_t *dmi, char *name);
 
-#ifdef DIMM_DIAG
-/* Prints diagnostics page 3 (errors, last decodes) from screen row 2. */
-void dimm_err_diag_page(void);
-#endif
-
 #endif // DIMM_ERR_H

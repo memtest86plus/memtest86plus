@@ -27,10 +27,6 @@
 #include "config.h"
 #include "error.h"
 #include "result_page.h"
-#ifdef DIMM_DIAG
-#include "dimm_err.h"
-#include "unistd.h"
-#endif
 #include "build_version.h"
 
 #include "tests.h"
@@ -188,15 +184,9 @@ void display_init(void)
     set_foreground_colour(palette.title_foreground);
     set_background_colour(palette.title_background);
     clear_screen_region(ROW_TITLE, 0, ROW_TITLE, COL_INFO_END);
-#ifdef DIMM_DIAG
-    prints(ROW_TITLE, 0, " Memtest86+ v" MT_VERSION " DIAG");
-    set_foreground_colour(RED);
-    printc(ROW_TITLE, 10, '+');
-#else
     prints(ROW_TITLE, 0, "      Memtest86+ v" MT_VERSION);
     set_foreground_colour(RED);
     printc(ROW_TITLE, 15, '+');
-#endif
     set_foreground_colour(palette.foreground);
     set_background_colour(palette.background);
     prints(ROW_CPU_CLK,  0, "CLK/Temp:   N/A             | Pass   %");
@@ -641,42 +631,6 @@ void display_pass_result(bool pass)
     }
 }
 
-#ifdef DIMM_DIAG
-// F3 shows the DIMM decoder diagnostics pages.
-static uint16_t diag_save_buffer[SCREEN_WIDTH * SCREEN_HEIGHT];
-
-static void diag_show(void)
-{
-    static const char * const title[] = { "status and slots", "registers", "errors" };
-
-    save_screen_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1, diag_save_buffer);
-    set_background_colour(BLACK);
-    set_foreground_colour(WHITE);
-    for (int page = 1; page <= 3; page++) {
-        clear_screen_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1);
-        printf(0, 0, "DIMM decode diagnostics %i/3: %s", page, title[page - 1]);
-        prints(SCREEN_HEIGHT - 1, 0, "Any key: next page");
-        if (page == 3) {
-            dimm_err_diag_page();
-        } else {
-            memctrl_diag_page(page);
-        }
-        if (enable_tty) {
-            tty_send_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1);
-        }
-        while (get_key() == '\0') {
-            usleep(1000);
-        }
-    }
-    restore_screen_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1, diag_save_buffer);
-    set_background_colour(palette.background);
-    set_foreground_colour(palette.foreground);
-    if (enable_tty) {
-        tty_send_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1);
-    }
-}
-#endif
-
 // F12: classic -> dark -> screen off -> classic.
 static void next_theme(void)
 {
@@ -738,11 +692,6 @@ static void handle_input(void)
       case '2':
         result_page_show();
         break;
-#ifdef DIMM_DIAG
-      case '3':
-        diag_show();
-        break;
-#endif
       case F12:
         next_theme();
         break;
