@@ -106,18 +106,6 @@ static bool     reserved_ranges_overflow;
 // Private Functions
 //------------------------------------------------------------------------------
 
-static bool str_equal(const char *s1, const char *s2)
-{
-    if (s1 == NULL || s2 == NULL) {
-        return false;
-    }
-    while (*s1 != '\0' && *s1 == *s2) {
-        s1++;
-        s2++;
-    }
-    return *s1 == *s2;
-}
-
 static void add_ram_range(uint64_t addr, uint64_t size)
 {
     if (size == 0 || addr + size < addr) {
@@ -247,16 +235,6 @@ static void add_memory_regions(const node_info_t *node, int address_cells, int s
     }
 }
 
-static bool has_prefix(const char *str, const char *prefix)
-{
-    while (*prefix != '\0') {
-        if (*str++ != *prefix++) {
-            return false;
-        }
-    }
-    return true;
-}
-
 static void add_cache(const node_info_t *node)
 {
     // Use the standard cache-level property if we are given it. OPAL
@@ -264,9 +242,9 @@ static void add_cache(const node_info_t *node)
     // and l3-cache@... instead.
     uint32_t level = node->cache_level;
     if (level == 0) {
-        if (has_prefix(node->name, "l2-cache@")) {
+        if (fdt_str_has_prefix(node->name, "l2-cache@")) {
             level = 2;
-        } else if (has_prefix(node->name, "l3-cache@")) {
+        } else if (fdt_str_has_prefix(node->name, "l3-cache@")) {
             level = 3;
         }
     }
@@ -296,18 +274,18 @@ static void handle_property(const fdt_walk_t *walk, int depth, node_info_t node[
     const char  *name = walk->name;
 
     // Properties that apply to several kinds of node.
-    if (str_equal(name, "device_type")) {
+    if (fdt_str_equal(name, "device_type")) {
         if (walk->size > 0 && walk->data[walk->size - 1] == '\0') {
             this->device_type = (const char *)walk->data;
         }
-    } else if (str_equal(name, "reg")) {
+    } else if (fdt_str_equal(name, "reg")) {
         this->reg      = walk->data;
         this->reg_size = walk->size;
-    } else if (str_equal(name, "#address-cells") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "#address-cells") && walk->size == 4) {
         this->address_cells = fdt_read32(walk->data);
-    } else if (str_equal(name, "#size-cells") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "#size-cells") && walk->size == 4) {
         this->size_cells = fdt_read32(walk->data);
-    } else if (str_equal(name, "ibm,chip-id") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "ibm,chip-id") && walk->size == 4) {
         this->has_chip_id = true;
         this->chip_id     = fdt_read32(walk->data);
     }
@@ -316,39 +294,39 @@ static void handle_property(const fdt_walk_t *walk, int depth, node_info_t node[
         // The firmware lists the memory it uses in this property. Each entry
         // uses the root node's address and size cells, which may come after
         // it, so it is dealt with at the end of the node.
-        if (str_equal(name, "reserved-ranges")) {
+        if (fdt_str_equal(name, "reserved-ranges")) {
             this->reserved      = walk->data;
             this->reserved_size = walk->size;
         }
     } else if (depth == DEPTH_CHILD) {
-        if (str_equal(this->name, "chosen")) {
-            if (str_equal(name, "bootargs")) {
+        if (fdt_str_equal(this->name, "chosen")) {
+            if (fdt_str_equal(name, "bootargs")) {
                 copy_cmd_line(walk->data, walk->size);
             }
-        } else if (str_equal(this->name, "ibm,opal")) {
-            if (str_equal(name, "opal-base-address") && walk->size == 8) {
+        } else if (fdt_str_equal(this->name, "ibm,opal")) {
+            if (fdt_str_equal(name, "opal-base-address") && walk->size == 8) {
                 *opal_base = fdt_read64(walk->data);
-            } else if (str_equal(name, "opal-entry-address") && walk->size == 8) {
+            } else if (fdt_str_equal(name, "opal-entry-address") && walk->size == 8) {
                 *opal_entry = fdt_read64(walk->data);
             }
         }
     } else if (depth == DEPTH_GRANDCHILD) {
-        if (str_equal(name, "ibm,ppc-interrupt-server#s")) {
+        if (fdt_str_equal(name, "ibm,ppc-interrupt-server#s")) {
             this->servers      = walk->data;
             this->servers_size = walk->size;
-        } else if (str_equal(name, "timebase-frequency") && walk->size == 4) {
+        } else if (fdt_str_equal(name, "timebase-frequency") && walk->size == 4) {
             this->timebase_hz = fdt_read32(walk->data);
-        } else if (str_equal(name, "ibm,extended-timebase-frequency") && walk->size == 8) {
+        } else if (fdt_str_equal(name, "ibm,extended-timebase-frequency") && walk->size == 8) {
             this->timebase_hz = fdt_read64(walk->data);
-        } else if (str_equal(name, "clock-frequency") && walk->size == 4) {
+        } else if (fdt_str_equal(name, "clock-frequency") && walk->size == 4) {
             if (this->clock_hz == 0) {
                 this->clock_hz = fdt_read32(walk->data);
             }
-        } else if (str_equal(name, "ibm,extended-clock-frequency") && walk->size == 8) {
+        } else if (fdt_str_equal(name, "ibm,extended-clock-frequency") && walk->size == 8) {
             this->clock_hz = fdt_read64(walk->data);
-        } else if (str_equal(name, "d-cache-size") && walk->size == 4) {
+        } else if (fdt_str_equal(name, "d-cache-size") && walk->size == 4) {
             this->d_cache_size = fdt_read32(walk->data);
-        } else if (str_equal(name, "cache-level") && walk->size == 4) {
+        } else if (fdt_str_equal(name, "cache-level") && walk->size == 4) {
             this->cache_level = fdt_read32(walk->data);
         }
     }
@@ -361,18 +339,18 @@ static void handle_end_node(int depth, const node_info_t node[])
     if (depth == DEPTH_ROOT) {
         add_ranges(this->reserved, this->reserved_size, this->address_cells, this->size_cells, true);
     } else if (depth == DEPTH_CHILD) {
-        if (str_equal(this->device_type, "memory")) {
+        if (fdt_str_equal(this->device_type, "memory")) {
             add_ranges(this->reg, this->reg_size, node[DEPTH_ROOT].address_cells, node[DEPTH_ROOT].size_cells, false);
             add_memory_regions(this, node[DEPTH_ROOT].address_cells, node[DEPTH_ROOT].size_cells);
         }
     } else if (depth == DEPTH_GRANDCHILD) {
         const node_info_t *parent = &node[DEPTH_CHILD];
-        if (str_equal(parent->name, "reserved-memory")) {
+        if (fdt_str_equal(parent->name, "reserved-memory")) {
             add_ranges(this->reg, this->reg_size, parent->address_cells, parent->size_cells, true);
-        } else if (str_equal(parent->name, "cpus")) {
-            if (str_equal(this->device_type, "cpu")) {
+        } else if (fdt_str_equal(parent->name, "cpus")) {
+            if (fdt_str_equal(this->device_type, "cpu")) {
                 add_cpu(this);
-            } else if (str_equal(this->device_type, "cache")) {
+            } else if (fdt_str_equal(this->device_type, "cache")) {
                 add_cache(this);
             }
         }

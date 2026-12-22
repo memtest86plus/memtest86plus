@@ -21,14 +21,6 @@
 #define PCI_BAR0_REG            0x10
 #define PCI_BAR2_REG            0x18
 
-// The mode we set: big enough for our 80x25 text screen with an 8x16 font,
-// and supported by any monitor.
-
-#define MODE_WIDTH              1024
-#define MODE_HEIGHT             768
-#define MODE_DEPTH              32
-#define MODE_STRIDE             (MODE_WIDTH * (MODE_DEPTH / 8))
-
 // The QEMU standard VGA and Bochs display devices. The frame buffer is the
 // first memory region and the registers are in the second.
 

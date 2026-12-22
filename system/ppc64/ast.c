@@ -35,6 +35,7 @@
 #include <stdint.h>
 
 #include "fdtsetup.h"
+#include "gfx.h"
 #include "pcidev.h"
 #include "vmem.h"
 
@@ -70,13 +71,9 @@
 #define AST_TX_TYPE_MASK        0x0e
 #define AST_TX_TYPE_DVO         0x04
 
-// The 1024x768 60Hz mode, as the horizontal and vertical total, displayed
-// size, front porch and sync width. Both sync signals are negative.
-
-#define MODE_WIDTH              1024
-#define MODE_HEIGHT             768
-#define MODE_DEPTH              32
-#define MODE_STRIDE             (MODE_WIDTH * (MODE_DEPTH / 8))
+// The timings of the mode we set (see gfx.h), which is the 1024x768 60Hz
+// mode: the horizontal and vertical total, front porch and sync width. Both
+// sync signals are negative.
 
 #define MODE_H_TOTAL            1344
 #define MODE_H_FRONT_PORCH      24

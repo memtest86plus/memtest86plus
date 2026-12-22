@@ -171,15 +171,6 @@ static uint64_t         dma_table_size  = 0;    // in bytes
 // Private Functions
 //------------------------------------------------------------------------------
 
-static bool str_equal(const char *s1, const char *s2)
-{
-    while (*s1 != '\0' && *s1 == *s2) {
-        s1++;
-        s2++;
-    }
-    return *s1 == *s2;
-}
-
 static int add_host_bridge(const node_info_t *node)
 {
     if (!node->has_opal_id || num_host_bridges == MAX_HOST_BRIDGES) {
@@ -271,26 +262,26 @@ static void handle_property(const fdt_walk_t *walk, node_info_t *node)
 {
     const char *name = walk->name;
 
-    if (str_equal(name, "ibm,opal-phbid") && walk->size == 8) {
+    if (fdt_str_equal(name, "ibm,opal-phbid") && walk->size == 8) {
         node->has_opal_id = true;
         node->opal_id     = fdt_read64(walk->data);
-    } else if (str_equal(name, "ibm,opal-reserved-pe") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "ibm,opal-reserved-pe") && walk->size == 4) {
         node->has_reserved_pe = true;
         node->reserved_pe     = fdt_read32(walk->data);
-    } else if (str_equal(name, "ranges")) {
+    } else if (fdt_str_equal(name, "ranges")) {
         node->ranges      = walk->data;
         node->ranges_size = walk->size;
-    } else if (str_equal(name, "reg") && walk->size >= 4) {
+    } else if (fdt_str_equal(name, "reg") && walk->size >= 4) {
         node->has_reg = true;
         node->reg     = fdt_read32(walk->data);
-    } else if (str_equal(name, "vendor-id") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "vendor-id") && walk->size == 4) {
         node->has_vendor_id = true;
         node->vendor_id     = fdt_read32(walk->data);
-    } else if (str_equal(name, "device-id") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "device-id") && walk->size == 4) {
         node->device_id = fdt_read32(walk->data);
-    } else if (str_equal(name, "class-code") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "class-code") && walk->size == 4) {
         node->class_code = fdt_read32(walk->data);
-    } else if (str_equal(name, "revision-id") && walk->size == 4) {
+    } else if (fdt_str_equal(name, "revision-id") && walk->size == 4) {
         node->revision = fdt_read32(walk->data);
     }
 }

@@ -18,6 +18,8 @@
 #define MSR_ME          0x1000      // machine check enable
 #define MSR_FP          0x2000      // floating point available
 #define MSR_EE          0x8000      // external interrupt enable
+#define MSR_VSX         0x00800000  // vector-scalar (VSX) facility available
+#define MSR_VEC         0x02000000  // vector (AltiVec) facility available
 
 // Machine check status. These bits of SRR1 and DSISR say that a machine check
 // was caused by a load or store, and that the cause was an uncorrectable
@@ -25,8 +27,6 @@
 
 #define SRR1_MC_LOADSTORE       0x00200000
 #define DSISR_MC_UE             0x00008000
-#define MSR_VSX         0x00800000  // vector-scalar (VSX) facility available
-#define MSR_VEC         0x02000000  // vector (AltiVec) facility available
 
 // Special purpose register numbers.
 

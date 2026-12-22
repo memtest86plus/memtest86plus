@@ -42,15 +42,6 @@ static int              num_spd_slots = 0;
 // Private Functions
 //------------------------------------------------------------------------------
 
-static bool str_equal(const char *s1, const char *s2)
-{
-    while (*s1 != '\0' && *s1 == *s2) {
-        s1++;
-        s2++;
-    }
-    return *s1 == *s2;
-}
-
 //------------------------------------------------------------------------------
 // Public Functions
 //------------------------------------------------------------------------------
@@ -73,7 +64,7 @@ void spd_scan_device_tree(const void *fdt)
             depth++;
             break;
           case FDT_ITEM_PROPERTY:
-            if (str_equal(walk.name, "spd") && walk.size >= MIN_SPD_SIZE) {
+            if (fdt_str_equal(walk.name, "spd") && walk.size >= MIN_SPD_SIZE) {
                 spd_data[num_spd_slots] = walk.data;
                 spd_size[num_spd_slots] = walk.size;
                 num_spd_slots++;

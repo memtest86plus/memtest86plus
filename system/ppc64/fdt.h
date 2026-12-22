@@ -70,6 +70,34 @@ static inline uint64_t fdt_read_cells(const void *ptr, int cells)
 }
 
 /**
+ * Returns true if two strings are the same. Either may be NULL, which is
+ * the same as nothing.
+ */
+static inline bool fdt_str_equal(const char *s1, const char *s2)
+{
+    if (s1 == NULL || s2 == NULL) {
+        return false;
+    }
+    while (*s1 != '\0' && *s1 == *s2) {
+        s1++;
+        s2++;
+    }
+    return *s1 == *s2;
+}
+
+/**
+ * Returns true if a string starts with the given prefix.
+ */
+static inline bool fdt_str_has_prefix(const char *str, const char *prefix)
+{
+    while (*prefix != '\0' && *str == *prefix) {
+        str++;
+        prefix++;
+    }
+    return *prefix == '\0';
+}
+
+/**
  * Returns true if fdt points to a device tree we can parse.
  */
 bool fdt_is_valid(const void *fdt);

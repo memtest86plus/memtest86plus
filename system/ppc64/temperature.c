@@ -58,24 +58,6 @@ static int      num_module_sensors = 0;
 // Private Functions
 //------------------------------------------------------------------------------
 
-static bool str_equal(const char *s1, const char *s2)
-{
-    while (*s1 != '\0' && *s1 == *s2) {
-        s1++;
-        s2++;
-    }
-    return *s1 == *s2;
-}
-
-static bool str_starts_with(const char *s, const char *prefix)
-{
-    while (*prefix != '\0' && *s == *prefix) {
-        s++;
-        prefix++;
-    }
-    return *prefix == '\0';
-}
-
 //------------------------------------------------------------------------------
 // Public Functions
 //------------------------------------------------------------------------------
@@ -109,17 +91,17 @@ void temp_scan_device_tree(const void *fdt)
             if (depth == 0) {
                 on_path[0] = true;
             } else if (depth == 1) {
-                on_path[1] = str_equal(walk.name, "ibm,opal");
+                on_path[1] = fdt_str_equal(walk.name, "ibm,opal");
             } else if (depth == 2) {
-                on_path[2] = on_path[1] && str_equal(walk.name, "sensors");
+                on_path[2] = on_path[1] && fdt_str_equal(walk.name, "sensors");
             } else if (depth == DEPTH_SENSOR) {
-                is_core_temp = on_path[2] && str_starts_with(walk.name, "core-temp@");
-                is_mem_temp  = on_path[2] && str_starts_with(walk.name, "mem-temp@");
+                is_core_temp = on_path[2] && fdt_str_has_prefix(walk.name, "core-temp@");
+                is_mem_temp  = on_path[2] && fdt_str_has_prefix(walk.name, "mem-temp@");
                 has_handle   = false;
             }
             break;
           case FDT_ITEM_PROPERTY:
-            if (depth == DEPTH_SENSOR && (is_core_temp || is_mem_temp) && str_equal(walk.name, "sensor-data") && walk.size == 4) {
+            if (depth == DEPTH_SENSOR && (is_core_temp || is_mem_temp) && fdt_str_equal(walk.name, "sensor-data") && walk.size == 4) {
                 handle     = fdt_read32(walk.data);
                 has_handle = true;
             }
