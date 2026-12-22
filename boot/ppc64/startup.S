@@ -93,14 +93,17 @@
 // Enables the floating point registers (the compiler may use them) and
 // machine check exceptions (so a hardware fault gets reported by our exception
 // handler instead of stopping the machine), marks the state as recoverable,
-// and turns off address translation (we may get here with it on, after
-// relocating the program; mmu_start() turns it on again). MSR[ME] can't be
-// changed by mtmsrd, so this has to be done by a return from interrupt to
-// the next instruction. Uses r0, r11, LR, SRR0, and SRR1.
+// turns off external interrupts (we don't use them, and whatever started us
+// should have left them off), and turns off address translation (we may get
+// here with it on, after relocating the program; mmu_start() turns it on
+// again). MSR[ME] can't be changed by mtmsrd, so this has to be done by a
+// return from interrupt to the next instruction. Uses r0, r11, LR, SRR0, and
+// SRR1.
 
 	.macro	INIT_MSR
 	mfmsr	r0
-	li	r11, (MSR_IR | MSR_DR)
+	li	r11, 0
+	ori	r11, r11, (MSR_IR | MSR_DR | MSR_EE)
 	andc	r0, r0, r11
 	ori	r0, r0, (MSR_ME | MSR_FP | MSR_RI)
 	oris	r0, r0, ((MSR_VEC | MSR_VSX) >> 16)
