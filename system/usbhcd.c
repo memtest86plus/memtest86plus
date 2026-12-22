@@ -7,6 +7,7 @@
 #include "memrw.h"
 #include "pci.h"
 #include "screen.h"
+#include "serial.h"
 #include "usb.h"
 #include "vmem.h"
 #include "hwquirks.h"
@@ -24,6 +25,8 @@
 #include "cpuinfo.h"
 #include "tsc.h"
 #endif
+
+#include "config.h"
 
 #include "usbhcd.h"
 
@@ -941,9 +944,11 @@ void print_usb_info(const char *fmt, ...)
         return;
     }
 
+    bool scrolled = false;
     if (print_row == SCREEN_HEIGHT) {
         scroll_screen_region(0, 0, SCREEN_HEIGHT - 1, SCREEN_WIDTH - 1);
         print_row--;
+        scrolled = true;
     }
 
     va_list args;
@@ -951,6 +956,16 @@ void print_usb_info(const char *fmt, ...)
     va_start(args, fmt);
     (void)vprintf(print_row++, print_col, fmt, args);
     va_end(args);
+
+    // This is called before the display is first sent to the serial console,
+    // and may be followed by a wait for a key.
+    if (enable_tty) {
+        if (scrolled) {
+            tty_full_redraw();
+        } else {
+            tty_send_region(print_row - 1, 0, print_row - 1, SCREEN_WIDTH - 1);
+        }
+    }
 }
 
 bool reset_usb_hub_port(const usb_hcd_t *hcd, const usb_hub_t *hub, int port_num)

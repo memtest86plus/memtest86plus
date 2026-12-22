@@ -651,6 +651,11 @@ void scroll(void)
         if (test_is_primary_context_master(smp_my_cpu_num())) {
             if (scroll_lock) {
                 display_footer_message("<Enter> Single step     ");
+                // We may wait here before anything has been sent to the
+                // serial console, so show what we are waiting for.
+                if (enable_tty) {
+                    tty_full_redraw();
+                }
             }
             scroll_wait = true;
             do {
@@ -929,9 +934,18 @@ void do_trace(int my_cpu, const char *fmt, ...)
     // The trace writes the screen: lock order error_mutex, then ui_mutex.
     spin_lock(error_mutex);
     spin_lock(ui_mutex);
+    bool scrolled = (scroll_message_row == ROW_SCROLL_B);
     scroll();
     printi(scroll_message_row, 0, my_cpu, 2, false, false);
     vprintf(scroll_message_row, 4, fmt, args);
+    if (enable_tty) {
+        // Nothing else sends the trace to the serial console.
+        if (scrolled) {
+            tty_send_region(ROW_SCROLL_T, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
+        } else {
+            tty_send_region(scroll_message_row, 0, scroll_message_row, SCREEN_WIDTH - 1);
+        }
+    }
     spin_unlock(ui_mutex);
     spin_unlock(error_mutex);
     va_end(args);
