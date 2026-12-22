@@ -1237,10 +1237,22 @@ static bool start_cpu(int cpu_num)
 // On OpenPOWER machines the CPUs are listed in the device tree rather than in
 // the MADT. The boot code has already collected their hardware IDs (PIRs),
 // with the boot CPU first.
+// Returns true if the firmware is holding a CPU ready for us to start.
+static bool cpu_can_be_started(uint32_t hw_id)
+{
+    uint8_t status = OPAL_THREAD_UNAVAILABLE;
+    return opal_query_cpu_status(hw_id, &status) == OPAL_SUCCESS && status == OPAL_THREAD_INACTIVE;
+}
+
 static void find_cpus_in_fdt(void)
 {
     int found_cpus = 0;
     for (int i = 0; i < fdt_platform.num_cpus && found_cpus < MAX_CPUS; i++) {
+        // Leave out any CPU the firmware won't let us start: failing to
+        // start a CPU we have counted on is fatal.
+        if (i > 0 && !cpu_can_be_started(fdt_platform.cpu_hw_id[i])) {
+            continue;
+        }
         if (!apic_id_already_listed(fdt_platform.cpu_hw_id[i], found_cpus)) {
             cpu_num_to_apic_id[found_cpus++] = fdt_platform.cpu_hw_id[i];
         }
