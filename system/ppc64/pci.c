@@ -20,6 +20,7 @@
 
 #include "fdt.h"
 #include "heap.h"
+#include "mmu.h"
 #include "opal.h"
 #include "memsize.h"
 #include "unistd.h"
@@ -675,6 +676,10 @@ uintptr_t pci_alloc_mmio(int bus, int dev, int func, int bar_reg, uintptr_t size
 
 uintptr_t pci_prepare_device(int bus, int dev, int func, int bar_reg)
 {
+    // Device memory can't be accessed in real mode, so don't change anything.
+    if (!mmu_is_enabled()) {
+        return 0;
+    }
     int index = find_device(bus, dev, func);
     if (index < 0 || !enable_dma(&host_bridges[devices[index].host_bridge])) {
         return 0;
