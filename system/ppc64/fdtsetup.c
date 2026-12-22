@@ -29,7 +29,9 @@
 // Constants
 //------------------------------------------------------------------------------
 
-#define MAX_RAM_RANGES          32
+// The memory map we build can't hold more ranges than this.
+
+#define MAX_RAM_RANGES          E820_MAP_SIZE
 #define MAX_RESERVED_RANGES     96
 
 #define MAX_CMD_LINE_LENGTH     1024
@@ -66,6 +68,8 @@ typedef struct {
     uint32_t        reg_size;
     const uint8_t  *servers;
     uint32_t        servers_size;
+    const uint8_t  *reserved;
+    uint32_t        reserved_size;
     int             address_cells;
     int             size_cells;
     uint64_t        timebase_hz;
@@ -119,11 +123,13 @@ static void add_ram_range(uint64_t addr, uint64_t size)
     if (size == 0 || addr + size < addr) {
         return;
     }
-    if (num_ram_ranges < MAX_RAM_RANGES) {
-        ram_ranges[num_ram_ranges].start = addr;
-        ram_ranges[num_ram_ranges].end   = addr + size;
-        num_ram_ranges++;
+    if (num_ram_ranges == MAX_RAM_RANGES) {
+        fdt_platform.memory_truncated = true;
+        return;
     }
+    ram_ranges[num_ram_ranges].start = addr;
+    ram_ranges[num_ram_ranges].end   = addr + size;
+    num_ram_ranges++;
 }
 
 static void add_reserved_range(uint64_t addr, uint64_t size)
@@ -151,11 +157,18 @@ static void add_reserved_range(uint64_t addr, uint64_t size)
     num_reserved_ranges++;
 }
 
+// Returns true if addresses and sizes with the given numbers of cells are
+// ones we can read: each must fit in 64 bits.
+static bool cells_are_usable(int address_cells, int size_cells)
+{
+    return address_cells >= 1 && address_cells <= 2 && size_cells >= 1 && size_cells <= 2;
+}
+
 // Adds each (address, size) pair in a "reg" style property to the list of
 // RAM ranges or reserved ranges.
 static void add_ranges(const uint8_t *data, uint32_t data_size, int address_cells, int size_cells, bool reserved)
 {
-    if (data == NULL || address_cells < 1 || size_cells < 1) {
+    if (data == NULL || !cells_are_usable(address_cells, size_cells)) {
         return;
     }
     uint32_t entry_size = 4 * (address_cells + size_cells);
@@ -187,12 +200,23 @@ static void add_cpu(const node_info_t *node)
     if (num_threads > fdt_platform.threads_per_core) {
         fdt_platform.threads_per_core = num_threads;
     }
+    uint32_t boot_hw_id = (uint32_t)read_spr(SPR_PIR);
     for (int i = 0; i < num_threads; i++) {
-        if (fdt_platform.num_cpus > MAX_APS) {
-            break;
+        uint32_t hw_id = fdt_read32(node->servers + 4 * i);
+        int index = fdt_platform.num_cpus;
+        if (index > MAX_APS) {
+            // The list is full. The boot CPU has to be in it, so if this is
+            // the boot CPU, it takes the last place.
+            fdt_platform.cpus_truncated = true;
+            if (hw_id != boot_hw_id) {
+                continue;
+            }
+            index = MAX_APS;
+        } else {
+            fdt_platform.num_cpus++;
         }
-        fdt_platform.cpu_chip_id[fdt_platform.num_cpus] = node->chip_id;
-        fdt_platform.cpu_hw_id[fdt_platform.num_cpus++] = fdt_read32(node->servers + 4 * i);
+        fdt_platform.cpu_chip_id[index] = node->chip_id;
+        fdt_platform.cpu_hw_id[index]   = hw_id;
     }
     if (num_threads > 0 && !node->has_chip_id) {
         fdt_platform.has_chip_ids = false;
@@ -202,7 +226,7 @@ static void add_cpu(const node_info_t *node)
 // Records which chip the memory described by a memory node is attached to.
 static void add_memory_regions(const node_info_t *node, int address_cells, int size_cells)
 {
-    if (node->reg == NULL || address_cells < 1 || size_cells < 1) {
+    if (node->reg == NULL || !cells_are_usable(address_cells, size_cells)) {
         return;
     }
     uint32_t entry_size = 4 * (address_cells + size_cells);
@@ -290,9 +314,11 @@ static void handle_property(const fdt_walk_t *walk, int depth, node_info_t node[
 
     if (depth == DEPTH_ROOT) {
         // The firmware lists the memory it uses in this property. Each entry
-        // uses the root node's address and size cells, which precede it.
+        // uses the root node's address and size cells, which may come after
+        // it, so it is dealt with at the end of the node.
         if (str_equal(name, "reserved-ranges")) {
-            add_ranges(walk->data, walk->size, this->address_cells, this->size_cells, true);
+            this->reserved      = walk->data;
+            this->reserved_size = walk->size;
         }
     } else if (depth == DEPTH_CHILD) {
         if (str_equal(this->name, "chosen")) {
@@ -332,7 +358,9 @@ static void handle_end_node(int depth, const node_info_t node[])
 {
     const node_info_t *this = &node[depth];
 
-    if (depth == DEPTH_CHILD) {
+    if (depth == DEPTH_ROOT) {
+        add_ranges(this->reserved, this->reserved_size, this->address_cells, this->size_cells, true);
+    } else if (depth == DEPTH_CHILD) {
         if (str_equal(this->device_type, "memory")) {
             add_ranges(this->reg, this->reg_size, node[DEPTH_ROOT].address_cells, node[DEPTH_ROOT].size_cells, false);
             add_memory_regions(this, node[DEPTH_ROOT].address_cells, node[DEPTH_ROOT].size_cells);
@@ -414,7 +442,11 @@ static void put_boot_cpu_first(void)
 
 static void add_e820_entry(uint64_t start, uint64_t end)
 {
-    if (end <= start || boot_params.e820_entries >= E820_MAP_SIZE) {
+    if (end <= start) {
+        return;
+    }
+    if (boot_params.e820_entries >= E820_MAP_SIZE) {
+        fdt_platform.memory_truncated = true;
         return;
     }
     e820_entry_t *entry = &boot_params.e820_map[boot_params.e820_entries++];

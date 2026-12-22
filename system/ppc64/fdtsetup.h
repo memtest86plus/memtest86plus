@@ -44,6 +44,8 @@ typedef struct {
     uint32_t    cpu_chip_id[MAX_APS + 1];   // chip of each thread, in the same order as cpu_hw_id
     int         num_memory_regions;
     fdt_memory_region_t memory_region[FDT_MAX_MEMORY_REGIONS];
+    bool        memory_truncated;           // there was more memory than we could record
+    bool        cpus_truncated;             // there were more CPU threads than we could record
 } fdt_platform_t;
 
 extern fdt_platform_t fdt_platform;

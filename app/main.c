@@ -43,6 +43,10 @@
 #include "timers.h"
 #include "vmem.h"
 
+#if defined(__powerpc64__)
+#include "fdtsetup.h"
+#endif
+
 #include "unistd.h"
 
 #include "badram.h"
@@ -500,6 +504,14 @@ static void global_init(void)
     if (paging_incomplete) {
         trace(0, "WARNING: page table pool exhausted, some address ranges are not mapped");
     }
+#if defined(__powerpc64__)
+    if (fdt_platform.memory_truncated) {
+        trace(0, "WARNING: too many memory ranges in the device tree, some are not tested");
+    }
+    if (fdt_platform.cpus_truncated) {
+        trace(0, "WARNING: too many CPUs in the device tree, some are not used");
+    }
+#endif
     if (acpi_config.rsdp_addr != 0) {
         trace(0, "ACPI RSDP (v%u.%u) found in %s at %0*x", acpi_config.ver_maj, acpi_config.ver_min, rsdp_source, 2*sizeof(uintptr_t), acpi_config.rsdp_addr);
         trace(0, "ACPI FADT found at %0*x", 2*sizeof(uintptr_t), acpi_config.fadt_addr);
