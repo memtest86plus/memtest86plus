@@ -63,9 +63,11 @@
 #define AST_IO_CRTC_PORT        0x54
 #define AST_IO_INPUT_STATUS1    0x5a
 
-// The value in scratch register 0xd1 that says the board has a digital
-// video transmitter on the chip's digital video output.
+// The field of scratch register 0xd1 that says what kind of video transmitter
+// the board has, and its value for a digital video transmitter on the chip's
+// digital video output. The register's other bits say other things.
 
+#define AST_TX_TYPE_MASK        0x0e
 #define AST_TX_TYPE_DVO         0x04
 
 // The 1024x768 60Hz mode, as the horizontal and vertical total, displayed
@@ -415,7 +417,7 @@ bool ast_init(int device)
     // outputs in a scratch register: if that is a digital transmitter, the
     // digital video output needs to be enabled.
     if (was_reset) {
-        bool digital_output = get_index_reg(AST_IO_CRTC_PORT, 0xd1) == AST_TX_TYPE_DVO;
+        bool digital_output = (get_index_reg(AST_IO_CRTC_PORT, 0xd1) & AST_TX_TYPE_MASK) == AST_TX_TYPE_DVO;
         set_default_ext_regs();
         if (digital_output) {
             set_index_reg_mask(AST_IO_CRTC_PORT, 0xa3, 0xcf, 0x80);
