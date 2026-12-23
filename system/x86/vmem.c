@@ -178,10 +178,10 @@ uintptr_t set_write_combining(uintptr_t virt_addr, size_t size)
     if (virt_addr == 0 || !cpuid_info.flags.pat) return virt_addr;
 
     // PAT entry 7 (PAT+PCD+PWT), set to write-combining by the startup code.
-    uint64_t *pd[4] = { pd0, pd1, pd2, pd3 };
+    // pd0-pd3 are contiguous (see startup64.S), so index them as a single table.
     uintptr_t end = virt_addr + size;
     for (uintptr_t addr = virt_addr & ~(uintptr_t)(VM_PAGE_SIZE - 1); addr < end; addr += VM_PAGE_SIZE) {
-        pd[addr >> 30][(addr >> VM_PAGE_SHIFT) % 512] |= (1 << 12) | (1 << 4) | (1 << 3);
+        pd0[addr >> VM_PAGE_SHIFT] |= (1 << 12) | (1 << 4) | (1 << 3);
     }
     load_pdbr();
 #else
