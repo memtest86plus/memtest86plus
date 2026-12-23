@@ -50,6 +50,7 @@
 #define COL_TESTING_END (SCREEN_WIDTH - 7)  // the paging / NUMA mode follows
 
 #define ROW_SPD         13
+#define ROW_DMI         23
 
 #define ROW_MESSAGE_T   10
 #define ROW_MESSAGE_B   (SCREEN_HEIGHT - 2)
@@ -187,10 +188,6 @@ typedef struct {
 #define display_spec_sdr(freq, type, cl, rcd, rp, ras) \
     printf(ROW_USING, 5, "%uMHz (%s PC%u) CAS %u-%u-%u-%u", \
                 freq, type, freq, cl, rcd, rp, ras);
-
-#define display_dmi_mb(sys_ma, sys_sku) \
-    dmicol = prints(23, dmicol, sys_man); \
-    prints(23, dmicol + 1, sys_sku);
 
 #define display_active_cpu(cpu_num) \
     prints(ROW_USING, 7, "Core #"); \
