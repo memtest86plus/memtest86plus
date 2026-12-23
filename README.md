@@ -437,6 +437,8 @@ The error summary mode displays the following information:
     * the maximum of contiguous addresses with errors
   * Test Errors
      * the total number of errors for each individual test
+  * Errors per DIMM (only when the memory controller can be decoded)
+    * the number of errors attributed to each module, or to a pair of modules
 
 ### Individual Errors
 
@@ -458,6 +460,10 @@ instance:
     * the hexadecimal data pattern read from the failing address
   * Err Bits (only in 32-bit builds)
     * a hexadecimal mask showing the bits in error
+  * DIMM (only when the memory controller can be decoded)
+    * the module in error (e.g. `A2`), or `A1/2` if it is one of the two. `#`
+      and the SPD slot number (e.g. `#2`) are shown if the name is not known,
+      and `N/A` if the error could not be attributed
 
 ### BadRAM Patterns
 
