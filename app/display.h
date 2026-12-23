@@ -86,6 +86,19 @@ typedef enum {
     DISPLAY_MODE_IMC
 } display_mode_t;
 
+/**
+ * The colours of a theme.
+ */
+typedef struct {
+    screen_colour_t background;
+    screen_colour_t foreground;
+    screen_colour_t title_background;
+    screen_colour_t title_foreground;
+    screen_colour_t footer_background;
+    screen_colour_t footer_foreground;
+    screen_colour_t popup_background;
+} screen_palette_t;
+
 // Prints at (row, col), then clears the rest of the old text up to last_col.
 #define print_line(row, col, last_col, ...) \
     do { \
