@@ -26,6 +26,7 @@
 
 #include "config.h"
 #include "error.h"
+#include "result_page.h"
 #include "build_version.h"
 
 #include "tests.h"
@@ -102,6 +103,8 @@ static int prev_sec = -1;               // previous second
 static bool timed_update_done = false;  // update cycle status
 
 static bool big_status_displayed = false;
+
+static int scroll_lock_col = 43;
 static uint16_t popup_status_save_buffer[POP_STAT_W * POP_STAT_H];
 
 // The context owning the once-per-second UI (see ui_owner_is()).
@@ -218,7 +221,12 @@ void display_init(void)
     set_foreground_colour(palette.footer_foreground);
     set_background_colour(palette.footer_background);
     clear_screen_region(ROW_FOOTER, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
-    prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Settings  <Space> Scroll lock");
+    if (result_page_available()) {
+        prints(ROW_FOOTER, 0, " <ESC> Exit <F1> Settings <F2> DIMMs <Space> Scroll lock");
+        scroll_lock_col = 52;
+    } else {
+        prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Settings  <Space> Scroll lock");
+    }
     display_footer_version();
 
     if (cpu_model) {
@@ -553,7 +561,7 @@ void display_temperature(void)
 
 void display_big_status(bool pass)
 {
-    if (!enable_big_status || big_status_displayed) {
+    if (!enable_big_status || big_status_displayed || result_page_shown()) {
         return;
     }
 
@@ -595,8 +603,32 @@ void restore_big_status(void)
         return;
     }
 
-    restore_screen_region(POP_STATUS_REGION, popup_status_save_buffer);
+    // An end-of-pass result page stands in for the banner.
+    if (result_page_shown()) {
+        result_page_hide();
+    } else {
+        restore_screen_region(POP_STATUS_REGION, popup_status_save_buffer);
+    }
     big_status_displayed = false;
+}
+
+void display_pass_result(bool pass)
+{
+    if (!enable_big_status) {
+        return;
+    }
+    // Redrawn now, while no test is running, not by the next timed update.
+    if (result_page_shown()) {
+        result_page_refresh();
+        return;
+    }
+    restore_big_status();
+    // Not after the first (reduced) pass, and on desktop DIMMs only.
+    if (pass_num >= 2 && result_page_auto() && result_page_show()) {
+        big_status_displayed = true;
+    } else {
+        display_big_status(pass);
+    }
 }
 
 // F12: classic -> dark -> screen off -> classic.
@@ -643,6 +675,9 @@ static void handle_input(void)
         restore_big_status();
         fail_banner_dismissed = (error_count > 0);
         return;
+    } else if (result_page_shown()) {
+        result_page_hide();
+        return;
     }
 
     switch (input_key) {
@@ -653,6 +688,9 @@ static void handle_input(void)
         break;
       case '1':
         config_menu(false);
+        break;
+      case '2':
+        result_page_show();
         break;
       case F12:
         next_theme();
@@ -678,7 +716,7 @@ void set_scroll_lock(bool enabled)
 {
     scroll_lock = enabled;
     set_foreground_colour(palette.footer_foreground);
-    prints(ROW_FOOTER, 43, scroll_lock ? "unlock" : "lock  ");
+    prints(ROW_FOOTER, scroll_lock_col, scroll_lock ? "unlock" : "lock  ");
     set_foreground_colour(palette.foreground);
 }
 
@@ -792,6 +830,7 @@ void update_timed_ui(void)
         ui_spinner_and_runtime(act_sec);
         if (once_per_second) {
             ui_temperature_and_tty(act_sec);
+            result_page_refresh();
         }
         spin_unlock(ui_mutex);
     }
