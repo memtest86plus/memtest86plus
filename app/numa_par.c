@@ -183,8 +183,8 @@ static void run_global_stage_once(void)
         sleep_secs /= 3;
     }
     // Does do_tick()'s work each second. Only CPU 0 runs, so no UI lock is needed.
-    display_test_stage_description("fade over %i seconds", sleep_secs);
-    while (sleep_secs > 0) {
+    for (int left = sleep_secs; left > 0; left--) {
+        display_test_stage_description("fade over %is (%is left)", sleep_secs, left);
         check_input();
         if (restart || bail) {
             // Stop early; the run boundary handles the request.
@@ -193,7 +193,6 @@ static void run_global_stage_once(void)
         display_progress_tick();
         update_timed_ui();
         error_update();
-        sleep_secs--;
         sleep(1);
     }
 }
