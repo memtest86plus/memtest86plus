@@ -92,6 +92,11 @@ void screen_init(void);
 bool screen_hold(screen_fb_t *fb);
 
 /**
+ * Returns true if screen_hold() is available (native graphics mode).
+ */
+bool screen_can_hold(void);
+
+/**
  * Blanks the display and diverts text output to the shadow buffer until
  * screen_release(). Available in every display mode.
  */
