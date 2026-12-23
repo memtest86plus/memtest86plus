@@ -19,6 +19,7 @@
 
 #include "badram.h"
 #include "config.h"
+#include "dimm_err.h"
 #include "display.h"
 #include "test.h"
 
@@ -204,6 +205,9 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
         } else {
             if (error_count < ERROR_LIMIT) {
                 error_count++;
+                if (flags & ERR_LOCATE) {
+                    dimm_err_insert(((uint64_t)page << PAGE_SHIFT) | offset);
+                }
             }
             if (test_list[test_num].errors < INT_MAX) {
                 test_list[test_num].errors++;
@@ -371,6 +375,8 @@ void error_init(void)
     }
     error_count      = 0;
     error_count_cecc = 0;
+
+    dimm_err_init();
 }
 
 void addr_error(testword_t *addr1, testword_t *addr2, testword_t good, testword_t bad)
