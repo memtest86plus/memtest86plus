@@ -74,13 +74,15 @@ static void amd_smca_find_umc_banks(void)
 void get_imc_config_amd_zen(void)
 {
     uint32_t smn_reg, offset;
-    uint32_t reg_cha, reg_chb;
+    uint32_t reg_cha = 0, reg_chb = 0;
 
     imc.tCL_dec = 0;
 
-    // Get Memory Mapped Register Base Address (Enable MMIO if needed)
-    reg_cha = amd_smn_read(AMD_SMN_UMC_DRAM_CONFIG) & 0x7F;
-    reg_chb = amd_smn_read(AMD_SMN_UMC_DRAM_CONFIG + AMD_SMN_UMC_CHB_OFFSET) & 0x7F;
+    // Detect populated channels (any chip select enabled)
+    for (uint32_t cs = 0; cs < 4; cs++) {
+        reg_cha |= amd_smn_read(AMD_SMN_UMC_BAR + 4 * cs) & 1;
+        reg_chb |= amd_smn_read(AMD_SMN_UMC_BAR + AMD_SMN_UMC_CHB_OFFSET + 4 * cs) & 1;
+    }
 
     offset = reg_cha ? 0x0 : AMD_SMN_UMC_CHB_OFFSET;
 
