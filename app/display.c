@@ -126,6 +126,14 @@ screen_palette_t palette;   // set by display_init()
 // Private Functions
 //------------------------------------------------------------------------------
 
+// The board manufacturer and product name, centred.
+static void display_dmi_mb(const char *vendor, const char *product)
+{
+    int col = SCREEN_WIDTH / 2 - (int)(strlen(vendor) + strlen(product)) / 2;
+    col = prints(ROW_DMI, col, vendor);
+    prints(ROW_DMI, col + 1, product);
+}
+
 //------------------------------------------------------------------------------
 // Public Functions
 //------------------------------------------------------------------------------
@@ -315,7 +323,11 @@ void display_cpu_topology(void)
 
 void post_display_init(void)
 {
-    print_smbios_startup_info();
+    const char *vendor, *product;
+    get_smbios_board_info(&vendor, &product);
+    if (vendor != NULL) {
+        display_dmi_mb(vendor, product);
+    }
 
     if (print_spd_startup_info() == 0) {
         // No SPD data, fall back to SMBIOS Type 17 info.
