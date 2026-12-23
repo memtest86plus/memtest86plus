@@ -52,6 +52,7 @@
 #define IMC_ADL_N       0x3060  // Core 12th Gen (Alder Lake-N - Gracemont E-Cores only)
 #define IMC_LNL         0x3070  // Core Ultra 2nd Gen (Lunar Lake)
 #define IMC_PTL         0x3080  // Core Ultra 3rd Gen (Panther Lake)
+#define IMC_ARL_UH      0x3090  // Core Ultra 2nd Gen (Arrow Lake-U/H)
 
 #define IMC_BYT         0x4010  // Atom Bay Trail
 #define IMC_SLT         0x4020  // Atom Silverthorne / Diamondville
