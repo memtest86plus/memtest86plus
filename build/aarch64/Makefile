@@ -62,6 +62,7 @@ SYS_OBJS = system/acpi.o \
            system/aarch64/i2c.o \
            system/aarch64/cpuid.o \
            system/aarch64/cpuinfo.o \
+           system/aarch64/fdt.o \
            system/aarch64/hwctrl.o \
            system/aarch64/memctrl.o \
            system/aarch64/simd.o \

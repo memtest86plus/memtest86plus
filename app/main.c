@@ -21,6 +21,9 @@
 #include "bootparams.h"
 
 #include "acpi.h"
+#if defined(__aarch64__)
+#include "fdt.h"
+#endif
 #include "cache.h"
 #include "cpuid.h"
 #include "cpulocal.h"
@@ -408,6 +411,14 @@ static void global_init(void)
 
     acpi_init();
 
+#if defined(__aarch64__)
+    // Firmware without ACPI, use Device Tree instead.
+    if (acpi_config.rsdp_addr == 0) {
+        fdt_init();
+        hwctrl_disable_watchdog();
+    }
+#endif
+
     timers_init();
 
     membw_init();
@@ -497,6 +508,15 @@ static void global_init(void)
         trace(0, "ACPI SRAT found at %0*x", 2*sizeof(uintptr_t), acpi_config.srat_addr);
         //trace(0, "ACPI SLIT found at %0*x", 2*sizeof(uintptr_t), acpi_config.slit_addr);
     }
+#if defined(__aarch64__)
+    else if (fdt_config.fdt_addr != 0) {
+        static const char *psci_names[] = { "none", "smc", "hvc" };
+        trace(0, "FDT found at %0*x, PSCI %s", 2*sizeof(uintptr_t), fdt_config.fdt_addr,
+              psci_names[fdt_config.psci_method]);
+    } else {
+        trace(0, "No ACPI tables or FDT found");
+    }
+#endif
     if (VMEM_MAX_CONTEXTS > 1 && smp_topology_too_large) {
         trace(0, "WARNING: SRAT exceeds %i domains or %i memory ranges; NUMA disabled",
               MAX_PROXIMITY_DOMAINS, 2 * MAX_PROXIMITY_DOMAINS);
