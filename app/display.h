@@ -86,17 +86,22 @@ typedef enum {
     DISPLAY_MODE_IMC
 } display_mode_t;
 
+// Prints at (row, col), then clears the rest of the old text up to last_col.
+#define print_line(row, col, last_col, ...) \
+    do { \
+        int print_end = printf(row, col, __VA_ARGS__); \
+        clear_screen_region(row, print_end, row, last_col); \
+    } while (0)
+
 #define display_cpu_model(str) \
     prints(ROW_TITLE, 30, str)
 
 #define display_cpu_clk(freq) \
     printf(ROW_CPU_CLK, 10, "%iMHz", freq)
 
-#define display_cpu_temperature(actual_cpu_temp, max_cpu_temp, offset) \
-    { \
-        clear_screen_region(ROW_CPU_CLK, COL_SPEED, ROW_CPU_CLK, COL_INFO_END); \
-        printf(ROW_CPU_CLK, 25 - offset, "%i/%i%cC", actual_cpu_temp, max_cpu_temp, 0xF8); \
-    }
+// Right-aligned on column 26: the padding overwrites the previous text.
+#define display_cpu_temperature(actual_cpu_temp, max_cpu_temp) \
+    printf(ROW_CPU_CLK, COL_SPEED, "%*i/%i%cC", 6 - TEMP_LEN(max_cpu_temp), actual_cpu_temp, max_cpu_temp, 0xF8)
 
 #define display_cpu_addr_mode(str) \
     prints(ROW_TESTING, 75, str)
@@ -135,22 +140,13 @@ typedef enum {
     prints(ROW_STATUS, 68, status)
 
 #define display_threading(nb, mode) \
-    { \
-        clear_screen_region(ROW_CPU, 31, ROW_CPU, 41); \
-        printf(ROW_CPU, 31, "%uT (%s)", nb, mode); \
-    }
+    print_line(ROW_CPU, 31, 41, "%uT (%s)", nb, mode)
 
 #define display_threading_disabled() \
-    { \
-        clear_screen_region(ROW_CPU, 31, ROW_CPU, 41); \
-        prints(ROW_CPU, 31, "Disabled"); \
-    }
+    print_line(ROW_CPU, 31, 41, "Disabled")
 
 #define display_cpu_topo_hybrid(num_pcores, num_ecores, num_threads) \
-    { \
-        clear_screen_region(ROW_CPU, COL_TOPO, ROW_CPU, 25); \
-        printf(ROW_CPU, COL_TOPO, "%uP+%uE-Cores (%uT)", num_pcores, num_ecores, num_threads); \
-    }
+    print_line(ROW_CPU, COL_TOPO, 25, "%uP+%uE-Cores (%uT)", num_pcores, num_ecores, num_threads)
 
 #define display_cpu_topo_hybrid_short(num_threads) \
     printf(ROW_CPU, COL_TOPO, "%u Threads (Hybrid)", num_threads)
@@ -218,34 +214,19 @@ typedef enum {
     prints(ROW_TEST_NAME, COL_TEST, str)
 
 #define display_test_addresses(pb, pe, total) \
-    { \
-        clear_screen_region(ROW_TESTING, COL_TEST, ROW_TESTING, COL_TESTING_END); \
-        printf(ROW_TESTING, COL_TEST, "%kB - %kB [%kB of %kB]", pb, pe, (pe) - (pb), total); \
-    }
+    print_line(ROW_TESTING, COL_TEST, COL_TESTING_END, "%kB - %kB [%kB of %kB]", pb, pe, (pe) - (pb), total)
 
 #define display_test_stage_description(...) \
-    { \
-        clear_screen_region(ROW_TESTING, COL_TEST, ROW_TESTING, COL_TESTING_END); \
-        printf(ROW_TESTING, COL_TEST, __VA_ARGS__); \
-    }
+    print_line(ROW_TESTING, COL_TEST, COL_TESTING_END, __VA_ARGS__)
 
 #define display_test_pattern_name(str) \
-    { \
-        clear_screen_region(ROW_PATTERN, COL_TEST, ROW_PATTERN, SCREEN_WIDTH - 1); \
-        prints(ROW_PATTERN, COL_TEST, str); \
-    }
+    print_line(ROW_PATTERN, COL_TEST, SCREEN_WIDTH - 1, "%s", str)
 
 #define display_test_pattern_value(pattern) \
-    { \
-        clear_screen_region(ROW_PATTERN, COL_TEST, ROW_PATTERN, SCREEN_WIDTH - 1); \
-        printf(ROW_PATTERN, COL_TEST, "0x%0*x", TESTWORD_DIGITS, pattern); \
-    }
+    print_line(ROW_PATTERN, COL_TEST, SCREEN_WIDTH - 1, "0x%0*x", TESTWORD_DIGITS, pattern)
 
 #define display_test_pattern_values(pattern, offset) \
-    { \
-        clear_screen_region(ROW_PATTERN, COL_TEST, ROW_PATTERN, SCREEN_WIDTH - 1); \
-        printf(ROW_PATTERN, COL_TEST, "0x%0*x - %i", TESTWORD_DIGITS, pattern, offset); \
-    }
+    print_line(ROW_PATTERN, COL_TEST, SCREEN_WIDTH - 1, "0x%0*x - %i", TESTWORD_DIGITS, pattern, offset)
 
 #define display_run_time(hours, mins, secs) \
     printf(ROW_STATUS, 50, "%2i:%02i:%02i", hours, mins, secs)
