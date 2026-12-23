@@ -230,7 +230,7 @@ static int format_results(char *buf, int bufsize)
 
     // IMC or RAM spec line.
     if (imc.freq) {
-        if (imc.type[3] == '5') {
+        if (imc.type[3] == '5' || imc.type[0] == 'L') {     // DDR5 or LPDDR
             pos = buf_printf(pos, "IMC: %s-%u / CAS %u%s-%u-%u-%u\r\n",
                              imc.type, (uintptr_t)imc.freq, (uintptr_t)imc.tCL,
                              imc.tCL_dec ? ".5" : "",

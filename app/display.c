@@ -328,7 +328,7 @@ void post_display_init(void)
     if (imc.freq) {
         // Try to get RAM information from IMC
         display_spec_mode("IMC: ");
-        if (imc.type[3] == '5') {
+        if (imc.type[3] == '5' || imc.type[0] == 'L') {     // DDR5 or LPDDR
             display_spec_ddr5(imc.freq, imc.type, imc.tCL, imc.tCL_dec, imc.tRCD, imc.tRP, imc.tRAS);
         } else {
             display_spec_ddr(imc.freq, imc.type, imc.tCL, imc.tCL_dec, imc.tRCD, imc.tRP, imc.tRAS);

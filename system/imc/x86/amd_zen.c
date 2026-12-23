@@ -20,6 +20,7 @@
 
 #define AMD_SMN_UMC_BAR             0x050000
 #define AMD_SMN_UMC_CHB_OFFSET      0x100000
+#define AMD_SMN_UMC_CONFIG          AMD_SMN_UMC_BAR + 0x100
 #define AMD_SMN_UMC_DRAM_ECC_CTRL   AMD_SMN_UMC_BAR + 0x14C
 #define AMD_SMN_UMC_DRAM_CONFIG     AMD_SMN_UMC_BAR + 0x200
 #define AMD_SMN_UMC_DRAM_TIMINGS1   AMD_SMN_UMC_BAR + 0x204
@@ -37,6 +38,9 @@
 #define AMD_UMC_ERROR_CORE_ID_VAL   (1 << 24)
 #define AMD_UMC_ERR_CNT_EN          (1 << 15)
 #define AMD_MCA_STATUS_WR_ENABLE    (1 << 18)
+
+#define AMD_UMC_TYPE_LPDDR4         5
+#define AMD_UMC_TYPE_LPDDR5         6
 
 #define ECC_RD_EN (1 << 10)
 #define ECC_WR_EN (1 << 0)
@@ -89,16 +93,29 @@ void get_imc_config_amd_zen(void)
     // Populate IMC width
     imc.width = (reg_cha && reg_chb) ? 128 : 64;
 
-    // Get DRAM Frequency
+    // Get DRAM Type & Frequency (LPDDR5: MEMCLK * WCK ratio * 2)
+    uint32_t ddr_type = amd_smn_read(AMD_SMN_UMC_CONFIG + offset) & 0x7;
     smn_reg = amd_smn_read(AMD_SMN_UMC_DRAM_CONFIG + offset);
     if (imc.family >= IMC_K19_RBT) {
-        imc.type = "DDR5";
         imc.freq = smn_reg & 0xFFFF;
-        if ((smn_reg >> 18) & 1) imc.freq *= 2; // GearDown
+        if (ddr_type == AMD_UMC_TYPE_LPDDR5) {
+            imc.type = "LPDDR5";
+            imc.freq <<= ((smn_reg >> 26) & 0x3) + 1;
+        } else {
+            imc.type = "DDR5";
+            if ((smn_reg >> 18) & 1) imc.freq *= 2; // GearDown
+        }
+    } else if (ddr_type == AMD_UMC_TYPE_LPDDR5) {
+        // Van Gogh & Mendocino: 66.67 MHz steps, except LPDDR5-5500 & 6000
+        uint32_t ratio = smn_reg & 0xFF;
+        float step = 66.67f;
+        if (ratio == 10 || ratio == 20) step = 68.75f;
+        if (ratio == 11 || ratio == 22) step = 68.182f;
+        imc.type = "LPDDR5";
+        imc.freq = ratio * step * (2 << ((smn_reg >> 21) & 0x3));
     } else {
-        imc.type = "DDR4";
-        smn_reg = amd_smn_read(AMD_SMN_UMC_DRAM_CONFIG + offset) & 0x7F;
-        imc.freq = (float)smn_reg * 66.67f;
+        imc.type = (ddr_type == AMD_UMC_TYPE_LPDDR4) ? "LPDDR4" : "DDR4";
+        imc.freq = (float)(smn_reg & 0x7F) * 66.67f;
     }
 
     if (imc.freq < 200 || imc.freq > 12000) {

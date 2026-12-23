@@ -88,9 +88,10 @@ void get_imc_config_intel_skl(void)
     // Define offset (ie: which channel is really used)
     offset = reg0 ? 0x0000 : 0x0400;
 
-    // SKL supports DDR3 & DDR4. Check DDR Type.
+    // SKL supports DDR3, LPDDR3 & DDR4. Check DDR Type.
     ptr = (uintptr_t*)(mchbar_addr + offset + SKL_MMR_SCHEDULER_CONF);
-    imc.type = (*ptr & 0x3) ? "DDR3" : "DDR4";
+    reg0 = *ptr & 0x3;
+    imc.type = (reg0 == 0) ? "DDR4" : (reg0 == 2) ? "LPDDR3" : "DDR3";
 
     // CAS Latency (tCAS)
     ptr = (uintptr_t*)(mchbar_addr + offset + SKL_MMR_TIMING_CAS);

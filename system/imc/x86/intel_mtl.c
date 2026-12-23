@@ -33,6 +33,7 @@
 #define MTL_MMR_CH0_CAS_REG     0xE070
 #define MTL_MMR_CH0_ACT_REG     0xE138
 
+#define MTL_MMR_MEM_CONFIG_REG  0x13D04
 #define MTL_MMR_PTGRAM_REG      0x13D98
 
 void get_imc_config_intel_mtl(void)
@@ -79,8 +80,9 @@ void get_imc_config_intel_mtl(void)
         offset += MTL_MMR_CH1_OFFSET;
     }
 
-    // MTL+ only supports DDR5
-    imc.type = "DDR5";
+    // Get Memory Type (LPDDR5 timings are in WCK cycles)
+    tmp = *(uint32_t*)(mchbar_addr + MTL_MMR_MEM_CONFIG_REG);
+    imc.type = ((tmp >> 6) & 0x7) == 2 ? "LPDDR5" : "DDR5";
 
     // Get Memory Clock
     ptr32 = (uint32_t*)(mchbar_addr + MTL_MMR_PTGRAM_REG);

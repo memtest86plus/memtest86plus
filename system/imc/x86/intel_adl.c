@@ -68,9 +68,21 @@ void get_imc_config_intel_adl(void)
     offset = cha ? 0x0 : ADL_MMR_MC1_OFFSET;
     imc.width = (cha && chb) ? 128 : 64;
 
-    // Get Memory Type (ADL supports DDR4 & DDR5)
-    cha = *(uintptr_t*)(mchbar_addr + offset + ADL_MMR_IC_DECODE) & 0x7;
-    imc.type = (cha == 1 || cha == 2) ? "DDR5" : "DDR4";
+    // Get Memory Type (LPDDR5 timings are in WCK cycles)
+    switch (*(uintptr_t*)(mchbar_addr + offset + ADL_MMR_IC_DECODE) & 0x7) {
+      case 1:
+        imc.type = "DDR5";
+        break;
+      case 2:
+        imc.type = "LPDDR5";
+        break;
+      case 3:
+        imc.type = "LPDDR4";
+        break;
+      default:
+        imc.type = "DDR4";
+        break;
+    }
 
     // Get SoC Base Clock
     ptr = (uintptr_t*)(mchbar_addr + ADL_MMR_BLCK_REG);
