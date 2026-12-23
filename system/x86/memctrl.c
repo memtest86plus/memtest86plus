@@ -130,7 +130,7 @@ static decode_state_t decode_check(void)
     // Platform layout, then swapped channels, then the other use of the MCs.
     // Then again with any_dimm: boards with one DIMM per channel vary.
     slot_layout_t other = LAYOUT_MC_CHANNEL | LAYOUT_MC_HALF;
-    if (intel_mad.layout == INTEL_MAD_ARL) {
+    if (intel_mad.layout >= INTEL_MAD_ARL) {
         other = 0;
     }
     for (int try = 0; try < 8; try++) {
@@ -259,10 +259,13 @@ void memctrl_decode_init(void)
     uint8_t slot_order[MAX_SPD_SLOT];
 
     slot_layout = LAYOUT_CH_MAJOR;
-    // Two Intel MCs: one per channel on ADL / RPL, half DIMMs on ARL.
+    // Two Intel MCs: one per channel on ADL / RPL, half DIMMs on ARL / NVL.
     // ARL: MC channel 0 is the A sockets, at the second SPD address pair.
     if (intel_mad.valid && intel_mad.layout >= INTEL_MAD_ADL) {
-        slot_layout = (intel_mad.layout == INTEL_MAD_ARL) ? LAYOUT_MC_HALF | LAYOUT_CH_SWAP : LAYOUT_MC_CHANNEL;
+        slot_layout = (intel_mad.layout == INTEL_MAD_ADL) ? LAYOUT_MC_CHANNEL : LAYOUT_MC_HALF;
+        if (intel_mad.layout == INTEL_MAD_ARL) {
+            slot_layout |= LAYOUT_CH_SWAP;
+        }
     }
 
     decode_state = decode_check();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (C) 2026 Sam Demeulemeester
 //
-// Intel MAD address decoder (SKL to ARL), after Linux igen6_edac.c.
+// Intel MAD address decoder (SKL to NVL), after Linux igen6_edac.c.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,6 +27,12 @@
 
 #define TWO_MCS(snap)       ((snap)->layout >= INTEL_MAD_ADL)
 
+// NVL: a DIMM is a byte of MAD_INTRA (density [3:0] x 4 Gb, bit 6 x8, bit 7
+// two ranks) on a 32-bit channel.
+#define NVL_DIMM_X8(b)      (((b) >> 6) & 0x1)
+#define NVL_DIMM_2R(b)      (((b) >> 7) & 0x1)
+#define NVL_DIMM_SIZE(b)    ((uint64_t)(((b) & 0xF) << (NVL_DIMM_X8(b) + NVL_DIMM_2R(b))) << 30)
+
 #define GB_4                (1ULL << 32)
 
 intel_mad_snap_t intel_mad;
@@ -35,10 +41,28 @@ intel_mad_snap_t intel_mad;
 // Private Functions
 //------------------------------------------------------------------------------
 
+// Index of the large DIMM of channel ch (NVL: the larger one, as Linux).
+static int dimm_l_map(const intel_mad_snap_t *snap, int mc, int ch)
+{
+    uint32_t v = snap->mc[mc].mad_intra[ch];
+    if (snap->layout == INTEL_MAD_NVL) {
+        return NVL_DIMM_SIZE(v & 0xFF) <= NVL_DIMM_SIZE((v >> 8) & 0xFF);
+    }
+    return MAD_DIMM_L_MAP(v);
+}
+
+static uint32_t nvl_dimm(const intel_mad_snap_t *snap, int mc, int ch, bool l)
+{
+    return (snap->mc[mc].mad_intra[ch] >> ((l == dimm_l_map(snap, mc, ch)) ? 8 : 0)) & 0xFF;
+}
+
 // Large (l) or small DIMM of channel ch: size in bytes, device width, ranks.
 static uint64_t dimm_size(const intel_mad_snap_t *snap, int mc, int ch, bool l)
 {
     uint32_t v = snap->mc[mc].mad_dimm[ch] >> (l ? 0 : 16);
+    if (snap->layout == INTEL_MAD_NVL) {
+        return NVL_DIMM_SIZE(nvl_dimm(snap, mc, ch, l));
+    }
     if (snap->layout == INTEL_MAD_SKL) {
         return (uint64_t)(v & 0x3F) << 30;
     }
@@ -48,6 +72,9 @@ static uint64_t dimm_size(const intel_mad_snap_t *snap, int mc, int ch, bool l)
 static int dimm_width(const intel_mad_snap_t *snap, int mc, int ch, bool l)
 {
     uint32_t v = snap->mc[mc].mad_dimm[ch];
+    if (snap->layout == INTEL_MAD_NVL) {
+        return NVL_DIMM_X8(nvl_dimm(snap, mc, ch, l)) ? 8 : 16;
+    }
     int w = l ? (v >> (snap->layout == INTEL_MAD_SKL ? 8 : 7)) & 0x3 : (v >> 24) & 0x3;
     if (snap->layout == INTEL_MAD_ARL) {
         w &= 0x1;
@@ -58,6 +85,9 @@ static int dimm_width(const intel_mad_snap_t *snap, int mc, int ch, bool l)
 static int dimm_ranks(const intel_mad_snap_t *snap, int mc, int ch, bool l)
 {
     uint32_t v = snap->mc[mc].mad_dimm[ch];
+    if (snap->layout == INTEL_MAD_NVL) {
+        return NVL_DIMM_2R(nvl_dimm(snap, mc, ch, l)) + 1;
+    }
     if (snap->layout == INTEL_MAD_SKL) {
         return ((v >> (l ? 10 : 26)) & 0x1) + 1;
     }
@@ -74,9 +104,20 @@ static uint64_t mc_size(const intel_mad_snap_t *snap, int mc)
     return ch_size(snap, mc, 0) + ch_size(snap, mc, 1);
 }
 
-// Size of the small channel.
+// Index of the large channel, size of the small one (NVL: by size, as Linux).
+static int ch_l_map(const intel_mad_snap_t *snap, int mc)
+{
+    if (snap->layout == INTEL_MAD_NVL) {
+        return ch_size(snap, mc, 0) <= ch_size(snap, mc, 1);
+    }
+    return MAD_CH_L_MAP(snap->mc[mc].mad_inter);
+}
+
 static uint64_t ch_s_size(const intel_mad_snap_t *snap, int mc)
 {
+    if (snap->layout == INTEL_MAD_NVL) {
+        return ch_size(snap, mc, !ch_l_map(snap, mc));
+    }
     if (snap->layout == INTEL_MAD_SKL) {
         return (uint64_t)((snap->mc[mc].mad_inter >> 12) & 0x7F) << 30;
     }
@@ -108,16 +149,16 @@ static int lower_level(uint64_t *addr, uint64_t hash_mask, int bit, uint64_t s_s
 }
 
 // SKL hash registers are undocumented: used in hash mode only, else Addr[6].
-// ARL: the mask applies whatever the mode bit.
+// ARL, NVL: the mask applies whatever the mode bit.
 static int hash_level(const intel_mad_snap_t *snap, uint64_t *addr, uint32_t hash, uint64_t s_size, int l_map)
 {
-    bool hashed  = (snap->layout == INTEL_MAD_ARL) || HASH_MODE(hash);
+    bool hashed  = (snap->layout >= INTEL_MAD_ARL) || HASH_MODE(hash);
     bool use_reg = (snap->layout != INTEL_MAD_SKL) || hashed;
     return lower_level(addr, hashed ? HASH_MASK(hash) : 0, use_reg ? HASH_LSB_BIT(hash) : 6, s_size, l_map);
 }
 
 // Two MCs: interleaved on the MEMORY_SLICE_HASH bit (stacked: unsupported),
-// or on ARL twins, each holding half of every DIMM.
+// or on ARL / NVL twins, each holding half of every DIMM.
 static bool mc_hash_valid(const intel_mad_snap_t *snap)
 {
     uint32_t hash0 = snap->mc[0].mc_hash;
@@ -127,7 +168,7 @@ static bool mc_hash_valid(const intel_mad_snap_t *snap)
         return true;
     }
     // ARL firmware leaves MAD_MC_HASH disabled: use its bit, as Linux igen6.
-    if (snap->layout == INTEL_MAD_ARL) {
+    if (snap->layout >= INTEL_MAD_ARL) {
         return memcmp(&snap->mc[0], &snap->mc[1], sizeof(snap->mc[0])) == 0;
     }
     if (!MC_HASH_ENABLED(hash0) || !MC_HASH_ENABLED(hash1) || MC_HASH_LSB_BIT(hash0) != MC_HASH_LSB_BIT(hash1)) {
@@ -181,7 +222,8 @@ bool intel_mad_view(const intel_mad_snap_t *snap, imc_view_t *view)
     int n_mc = TWO_MCS(snap) ? 2 : 1;
 
     // DDR3 / DDR4 / DDR5 only: no LPDDR, no ECHM (32-bit channel halves, RKL).
-    for (int mc = 0; mc < n_mc; mc++) {
+    // NVL: no type field in MAD_INTER (the reader checks it).
+    for (int mc = 0; mc < n_mc && snap->layout != INTEL_MAD_NVL; mc++) {
         uint32_t type = snap->mc[mc].mad_inter & ((snap->layout == INTEL_MAD_SKL) ? 0x3 : 0xF);
         if (type > 1 || (type == 1 && snap->layout == INTEL_MAD_ICL)) {
             return false;
@@ -200,7 +242,7 @@ bool intel_mad_view(const intel_mad_snap_t *snap, imc_view_t *view)
     view->total_mb = ADDR_41_20(snap->tom) >> 20;
     for (int mc = 0; mc < n_mc; mc++) {
         for (int ch = 0; ch < 2; ch++) {
-            int l_map = MAD_DIMM_L_MAP(snap->mc[mc].mad_intra[ch]);
+            int l_map = dimm_l_map(snap, mc, ch);
             for (int l = 0; l < 2; l++) {
                 imc_dimm_view_t *dimm = &view->dimm[mc][ch][l ? l_map : !l_map];
                 dimm->size_mb   = dimm_size(snap, mc, ch, l) >> 20;
@@ -223,17 +265,17 @@ bool intel_mad_decode(const intel_mad_snap_t *snap, uint64_t pa, dram_loc_t *loc
     int mc = TWO_MCS(snap) ? mc_level(snap, &addr) : 0;
     const intel_mc_snap_t *regs = &snap->mc[mc];
 
-    int ch = hash_level(snap, &addr, regs->ch_hash, ch_s_size(snap, mc), MAD_CH_L_MAP(regs->mad_inter));
+    int ch = hash_level(snap, &addr, regs->ch_hash, ch_s_size(snap, mc), ch_l_map(snap, mc));
     loc->mc = mc;
     loc->ch = ch;
 
-    // ARL: undocumented DIMM select with two DIMMs, report the channel.
-    if (snap->layout == INTEL_MAD_ARL && dimm_size(snap, mc, ch, false) != 0) {
+    // ARL, NVL: undocumented DIMM select with two DIMMs, report the channel.
+    if (snap->layout >= INTEL_MAD_ARL && dimm_size(snap, mc, ch, false) != 0) {
         loc->dimm = DRAM_DIMM_ANY;
         return addr < ch_size(snap, mc, ch);
     }
 
-    int l_map = MAD_DIMM_L_MAP(regs->mad_intra[ch]);
+    int l_map = dimm_l_map(snap, mc, ch);
     int dimm = hash_level(snap, &addr, regs->ch_ehash, dimm_size(snap, mc, ch, false), l_map);
     bool l = (dimm == l_map);
     if (addr >= dimm_size(snap, mc, ch, l)) {

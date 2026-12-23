@@ -32,6 +32,16 @@
 
 #define NVL_MMR_QCLK_REG        0x12920
 
+#define NVL_MMR_MAD_INTRA       0xD804
+#define NVL_MMR_CH_HASH         0xD824
+#define NVL_MMR_CH_EHASH        0xD828
+#define NVL_MMR_MC_HASH         0xD9B8
+#define NVL_MMR_MEM_CONFIG      0x12904  // DDR type in [8:6], 1 = DDR5
+
+#define NVL_PCI_TOM             0xA0
+#define NVL_PCI_TOUUD           0xA8
+#define NVL_PCI_TOLUD           0xBC
+
 void get_imc_config_intel_nvl(void)
 {
     uint64_t mmio_reg;
@@ -54,6 +64,31 @@ void get_imc_config_intel_nvl(void)
 #endif
 
     uintptr_t mchbar_addr = map_region(mmio_reg, NVL_MMR_WINDOW_RANGE, false);
+
+    // DIMM decoder registers (Linux igen6), DDR5 only. Absent MC: all ones.
+    if (((*(uint32_t*)(mchbar_addr + NVL_MMR_MEM_CONFIG) >> 6) & 0x7) == 1) {
+        intel_mad.layout = INTEL_MAD_NVL;
+        for (int mc = 0; mc < 2; mc++) {
+            uintptr_t base = mchbar_addr + mc * NVL_MMR_MC1_OFFSET;
+            intel_mc_snap_t *regs = &intel_mad.mc[mc];
+
+            if (*(uint32_t*)(base + NVL_MMR_IC_DECODE) == 0xFFFFFFFF) {
+                continue;
+            }
+            regs->mad_inter    = *(uint32_t*)(base + NVL_MMR_IC_DECODE);
+            regs->mad_intra[0] = *(uint32_t*)(base + NVL_MMR_MAD_INTRA);
+            regs->mad_intra[1] = *(uint32_t*)(base + NVL_MMR_MAD_INTRA + 4);
+            regs->ch_hash      = *(uint32_t*)(base + NVL_MMR_CH_HASH);
+            regs->ch_ehash     = *(uint32_t*)(base + NVL_MMR_CH_EHASH);
+            regs->mc_hash      = *(uint32_t*)(base + NVL_MMR_MC_HASH);
+        }
+        intel_mad.tom   = pci_config_read32(0, 0, 0, NVL_PCI_TOM)
+                        | (uint64_t)pci_config_read32(0, 0, 0, NVL_PCI_TOM + 4) << 32;
+        intel_mad.touud = pci_config_read32(0, 0, 0, NVL_PCI_TOUUD)
+                        | (uint64_t)pci_config_read32(0, 0, 0, NVL_PCI_TOUUD + 4) << 32;
+        intel_mad.tolud = pci_config_read32(0, 0, 0, NVL_PCI_TOLUD);
+        intel_mad.valid = intel_mad_view(&intel_mad, &imc_view);
+    }
 
     // Get channel configuration & IMC width
     cha = *(uint32_t*)(mchbar_addr + NVL_MMR_IC_DECODE);
