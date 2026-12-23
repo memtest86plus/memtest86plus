@@ -43,6 +43,7 @@ SYS_OBJS = system/acpi.o \
            system/fat32.o \
            system/font.o \
            system/font_scale.o \
+           system/gfx.o \
            system/heap.o \
            system/hwquirks.o \
            system/keyboard.o \
@@ -101,6 +102,8 @@ APP_OBJS = app/badram.o \
            app/error.o \
            app/main.o \
            app/reports.o \
+           app/splash.o \
+           app/splash_logo.o \
            app/aarch64/interrupt.o
 
 OBJS = boot/startup.o boot/efisetup.o $(SYS_OBJS) $(IMC_OBJS) $(LIB_OBJS) $(TST_OBJS) $(APP_OBJS)
