@@ -434,7 +434,7 @@ The error summary mode displays the following information:
 The individual error mode displays the following information for each error
 instance:
 
-  * pCPU
+  * CPU
     * the physical CPU core number that detected the error
   * Pass
     * the test pass number where the error occurred (a test pass is a single
