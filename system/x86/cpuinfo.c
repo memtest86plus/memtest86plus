@@ -417,6 +417,12 @@ static void determine_imc(void)
               case 0xA:
                 imc.family = IMC_KBL;         // Core 10th Gen (Comet Lake-S/H)
                 break;
+              case 0xB:
+                imc.family = IMC_ARL;         // Core Ultra Serie 2 (Arrow Lake-U)
+                break;
+              case 0xC:
+                imc.family = IMC_ARL;         // Core Ultra Serie 2 (Arrow Lake-H)
+                break;
               default:
                 break;
             }

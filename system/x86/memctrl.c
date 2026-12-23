@@ -48,8 +48,10 @@ void memctrl_init(void)
       case IMC_K19_RPL:
       case IMC_K19_RBT:
       case IMC_K19_PHX:
+      case IMC_K1A_STP:
       case IMC_K1A_GRG:
       case IMC_K1A_KRN:
+      case IMC_K1A_STH:
         get_imc_config_amd_zen();
         break;
       case IMC_NHM:
@@ -117,8 +119,10 @@ void memctrl_poll_ecc(void)
       case IMC_K19_RPL:
       case IMC_K19_RBT:
       case IMC_K19_PHX:
+      case IMC_K1A_STP:
       case IMC_K1A_GRG:
       case IMC_K1A_KRN:
+      case IMC_K1A_STH:
         poll_ecc_amd_zen(true);
         break;
       default:
