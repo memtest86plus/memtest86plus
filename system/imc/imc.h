@@ -28,7 +28,7 @@ typedef struct {
 extern imc_view_t imc_view;
 
 /**
- * Intel MAD address decoder for the client families (SKL to ARL): register
+ * Intel MAD address decoder for the client families (SKL to NVL): register
  * snapshot taken at init, decoded by pure integer math.
  */
 
@@ -36,13 +36,14 @@ typedef enum {
     INTEL_MAD_SKL,          // SKL / KBL / CFL / CML: sizes x 1 GB
     INTEL_MAD_ICL,          // RKL: sizes x 512 MB (datasheet vol. 2 636761)
     INTEL_MAD_ADL,          // ADL / RPL: two MCs with the RKL fields
-    INTEL_MAD_ARL           // ARL-S: as ADL, 1-bit fields, no MEMORY_SLICE_HASH
+    INTEL_MAD_ARL,          // ARL-S: as ADL, 1-bit fields, no MEMORY_SLICE_HASH
+    INTEL_MAD_NVL           // NVL-S: twin MCs as ARL, DIMM geometry in MAD_INTRA
 } intel_mad_layout_t;
 
 typedef struct {
     uint32_t    mad_inter;
     uint32_t    mad_intra[2];
-    uint32_t    mad_dimm[2];
+    uint32_t    mad_dimm[2];    // not on NVL
     uint32_t    ch_hash;
     uint32_t    ch_ehash;
     uint32_t    mc_hash;        // two-MC layouts only
