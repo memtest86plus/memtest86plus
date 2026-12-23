@@ -292,6 +292,8 @@ extern display_mode_t display_mode;
 
 extern screen_palette_t palette;
 
+extern bool fail_banner_dismissed;
+
 void display_init(void);
 
 void display_cpu_topology(void);
