@@ -210,6 +210,8 @@ ISR_GP_REGS_ONLY void interrupt(struct trap_regs *trap_regs)
     spin_trylock(error_mutex);
     spin_trylock(ui_mutex);
 
+    screen_release();
+
     clear_message_area();
 
     display_pinned_message(0, 0, "Unexpected interrupt on CPU %i", smp_my_cpu_num());

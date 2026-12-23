@@ -281,7 +281,17 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
     }
 }
 
+static void hold_put_char(int row, int col, uint8_t ch, uint8_t attr)
+{
+    shadow_buffer[row][col].ch   = ch;
+    shadow_buffer[row][col].attr = attr;
+}
+
 static void (*put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static void (*held_put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static bool screen_held = false;
 
 static void put_value(int row, int col, uint16_t value)
 {
@@ -392,6 +402,38 @@ void screen_init(void)
         }
     } else if (screen_info->orig_video_isVGA != VIDEO_TYPE_NONE) {
         vga_buffer = (vga_buffer_t *)(0xb8000);
+    }
+}
+
+void screen_blank(void)
+{
+    if (screen_held) return;
+
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            put_char(row, col, ' ', 0);
+            shadow_buffer[row][col] = cell;
+        }
+    }
+    held_put_char = put_char;
+    put_char = hold_put_char;
+    screen_held = true;
+}
+
+void screen_release(void)
+{
+    if (!screen_held) return;
+    screen_held = false;
+    put_char = held_put_char;
+
+    // Invert the shadow copy so that put_char() can't skip any cell.
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            shadow_buffer[row][col].value = ~cell.value;
+            put_char(row, col, cell.ch, cell.attr);
+        }
     }
 }
 
