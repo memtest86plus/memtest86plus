@@ -494,6 +494,9 @@ static void determine_imc(void)
               case 0xA:
                 imc.family = IMC_MTL;         // Core 14th Gen (Meteor Lake)
                 break;
+              case 0xB:
+                imc.family = IMC_RPL;         // Core 13th Gen (Raptor Lake-H/P/U)
+                break;
               default:
                 break;
             }
@@ -589,6 +592,9 @@ static void determine_imc(void)
                 break;
               case 0x8:
                 imc.family = IMC_SPR;         // Sapphire Rapids (Server)
+                break;
+              case 0xB:
+                imc.family = IMC_RPL;         // Core 13/14th Gen (Raptor Lake-S, C0/H0 dies)
                 break;
               default:
                 break;
