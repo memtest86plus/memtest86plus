@@ -62,6 +62,17 @@ extern vga_buffer_t shadow_buffer;
 void screen_init(void);
 
 /**
+ * Blanks the display and diverts text output to the shadow buffer until
+ * screen_release(). Available in every display mode.
+ */
+void screen_blank(void);
+
+/**
+ * Ends a screen_blank(): repaints the text display.
+ */
+void screen_release(void);
+
+/**
  * Set the foreground colour used for subsequent drawing operations.
  */
 void set_foreground_colour(screen_colour_t colour);
