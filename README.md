@@ -196,7 +196,7 @@ recognised:
   * nobench
     * disables the integrated memory benchmark
   * nobigstatus
-    * disables the big PASS/FAIL pop-up status display
+    * disables the big PASS/FAIL pop-up and the automatic DIMM result page
   * nodimmdecode
     * disables the attribution of errors to DIMM slots
   * nosm
@@ -353,7 +353,8 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
   * F1
     * enters the configuration menu
   * F2
-    * toggles use of multiple CPU cores (SMP), at startup only
+    * toggles use of multiple CPU cores (SMP), at startup
+    * shows the [DIMM result page](#dimm-result-page), when running tests
   * F12
     * cycles the display theme, when running tests: classic (blue), dark,
       screen off (painted black, the backlight stays on). Any key turns the
@@ -437,7 +438,8 @@ The error summary mode displays the following information:
     * the maximum of contiguous addresses with errors
   * Test Errors
      * the total number of errors for each individual test
-  * Errors per DIMM (only when the memory controller can be decoded)
+  * Errors per DIMM (only when the memory controller can be decoded, see
+    [DIMM Result Page](#dimm-result-page))
     * the number of errors attributed to each module, or to a pair of modules
 
 ### Individual Errors
@@ -460,7 +462,8 @@ instance:
     * the hexadecimal data pattern read from the failing address
   * Err Bits (only in 32-bit builds)
     * a hexadecimal mask showing the bits in error
-  * DIMM (only when the memory controller can be decoded)
+  * DIMM (only when the memory controller can be decoded, see
+    [DIMM Result Page](#dimm-result-page))
     * the module in error (e.g. `A2`), or `A1/2` if it is one of the two. `#`
       and the SPD slot number (e.g. `#2`) are shown if the name is not known,
       and `N/A` if the error could not be attributed
@@ -532,6 +535,44 @@ as its errors are typically transient interface faults rather than bad cells.
 The rowhammer test (test 11) likewise does not contribute, as a hammer-induced
 flip does not mean the address is a defective cell under normal use.
 
+### DIMM Result Page
+
+The F2 key shows a graphical page with the memory slots reported by the BIOS
+and their state. This needs the native screen resolution (UEFI boot, not on
+32-bit x86), without boot tracing or a serial console. If all the modules are
+desktop DIMMs, the page also replaces the PASS/FAIL pop-up at the end of each
+pass, except the first one. Any key closes it.
+
+The modules are drawn:
+
+  * in red, with their error count, if errors were attributed to them
+  * in amber, if they are suspects: the errors are in one of the two modules
+    of a memory channel, or could not be attributed to any module
+  * in grey, if there are errors but the memory controller cannot be decoded
+  * in green otherwise
+
+Corrected ECC errors do not change the PASS/FAIL verdict: their count is
+shown in amber on the summary line.
+
+On this page, a single installed module gets all the errors. Otherwise, errors
+are attributed to a module when the memory controller configuration can be
+decoded and matches the SPD data of the modules, currently on:
+
+  * Intel 6th to 14th generation Core desktop processors, with DDR3, DDR4 or
+    DDR5 modules
+  * Intel Core Ultra 200S (ARL-S) & 400S (NVL-S) desktop processors, with
+    DDR5 modules; with two modules in a memory channel, errors are narrowed
+    to that pair
+  * AMD Ryzen processors on AM4 and AM5 motherboards (Zen to Zen 5, except
+    the Ryzen 3 8300G and Ryzen 5 8500G), with up to two modules per channel
+
+The slot names are the ones given by the BIOS. When it only gives a channel and
+a DIMM number (e.g. ChannelA-DIMM1), the usual motherboard marking (A1, A2, B1,
+B2) is shown instead, with the BIOS name underneath. On Arrow Lake, this is
+only done for ASUS, ASRock, Biostar, Gigabyte and MSI motherboards. Use the
+name to find a module: the slots are not always drawn in their order on the
+motherboard.
+
 ## Trouble-shooting Memory Errors
 
 Please be aware that not all errors reported by Memtest86+ are due to bad
@@ -540,12 +581,9 @@ impossible for the test to determine what causes the failure to occur. Most
 failures will be due to a problem with memory. When it is not, the only option
 is to replace parts until the failure is corrected.
 
-Once a memory error has been detected, determining the failing module is not a
-clear cut procedure. With the large number of motherboard vendors and possible
-combinations of memory slots it would be difficult if not impossible to assemble
-complete information about how a particular error would map to a failing memory
-module. However, there are steps that may be taken to determine the failing
-module. Here are some techniques that you may wish to use:
+Once a memory error has been detected, Memtest86+ can show the failing module on
+the platforms listed in [DIMM Result Page](#dimm-result-page). On the others,
+here are some techniques that you may wish to use to find it:
 
 * Removing modules
   * This is the simplest method for isolating a failing modules, but may only
