@@ -84,6 +84,8 @@ static const screen_palette_t palettes[2] = {
 static bool scroll_lock = false;
 static bool scroll_wait = false;
 
+static bool screen_off = false; // blanked by the F12 theme cycle
+
 static int spin_idx = 0;        // current spinner position
 
 int pass_ticks = 0;             // current value (ticks_per_pass is final value)
@@ -572,11 +574,45 @@ void restore_big_status(void)
     big_status_displayed = false;
 }
 
+// F12: classic -> dark -> screen off -> classic.
+static void next_theme(void)
+{
+    // Blanked first: the switch back to classic must not be visible.
+    if (dark_mode) {
+        screen_blank();
+        screen_off = true;
+    }
+    dark_mode = !dark_mode;
+
+    screen_palette_t old = palette;
+    palette = palettes[dark_mode];
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            uint8_t fg = cell.attr & 0x0f;
+            uint8_t bg = cell.attr >> 4;
+            if (bg == old.background) {
+                bg = palette.background;
+            }
+            if (row == ROW_FOOTER && fg == old.footer_foreground) {
+                fg = palette.footer_foreground;
+            }
+            cell.attr = bg << 4 | fg;
+            restore_screen_region(row, col, row, col, &cell.value);
+        }
+    }
+    set_background_colour(palette.background);
+}
+
 static void handle_input(void)
 {
     char input_key = get_key();
 
     if (input_key == '\0') {
+        return;
+    } else if (screen_off) {
+        screen_off = false;
+        screen_release();
         return;
     } else if (big_status_displayed) {
         restore_big_status();
@@ -592,6 +628,9 @@ static void handle_input(void)
         break;
       case '1':
         config_menu(false);
+        break;
+      case F12:
+        next_theme();
         break;
       case ' ':
         set_scroll_lock(!scroll_lock);

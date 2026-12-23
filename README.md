@@ -345,6 +345,10 @@ At startup, and when running tests, Memtest86+ responds to the following keys:
     * enters the configuration menu
   * F2
     * toggles use of multiple CPU cores (SMP), at startup only
+  * F12
+    * cycles the display theme, when running tests: classic (blue), dark,
+      screen off (painted black, the backlight stays on). Any key turns the
+      screen back on
   * Space
     * toggles scroll lock (stops/starts error message scrolling)
   * Enter
