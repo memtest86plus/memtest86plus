@@ -162,6 +162,7 @@ static char *buf_vprintf(char *pos, const char *fmt, va_list args)
     return pos;
 }
 
+VARARGS_NO_FP
 static char *buf_printf(char *pos, const char *fmt, ...)
 {
     va_list args;
@@ -383,6 +384,7 @@ static void slog_end(char *pos)
 }
 
 // Emit a complete log line in one call.
+VARARGS_NO_FP
 static void slog(const char *event, const char *fmt, ...)
 {
     char *pos = slog_begin(event);

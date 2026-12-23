@@ -200,6 +200,7 @@ int printk(int row, int col, uintptr_t value, int field_length, bool pad, bool l
     return print_in_field(row, col, buffer, -length, field_length, left);
 }
 
+VARARGS_NO_FP
 int printf(int row, int col, const char *fmt, ...)
 {
     va_list args;
