@@ -18,6 +18,7 @@
 
 #include "config.h"
 
+#include "dimm_err.h"
 #include "display.h"
 #include "error.h"
 #include "test.h"
@@ -35,11 +36,6 @@
 //------------------------------------------------------------------------------
 
 #define RESULTS_BUF_SIZE    8192
-
-#define POP_R       3
-#define POP_C       21
-#define POP_W       38
-#define POP_LI      (POP_C + 5)
 
 #define MILLISEC    1000
 
@@ -162,6 +158,7 @@ static char *buf_vprintf(char *pos, const char *fmt, va_list args)
     return pos;
 }
 
+VARARGS_NO_FP
 static char *buf_printf(char *pos, const char *fmt, ...)
 {
     va_list args;
@@ -315,6 +312,20 @@ static int format_results(char *buf, int bufsize)
     }
     pos = buf_printf(pos, "\r\n");
 
+    // Per-module results.
+    if (memctrl_decode_on()) {
+        const char *name;
+        uint64_t count;
+
+        pos = buf_printf(pos, "Per-Module Results:\r\n");
+        for (int row = 0; row < DIMM_ERR_ROWS; row++) {
+            if (dimm_err_row(row, &name, &count)) {
+                pos = buf_printf(pos, "  DIMM %s%s  Errors: %u\r\n", name, &"    "[strlen(name)], (uintptr_t)count);
+            }
+        }
+        pos = buf_printf(pos, "\r\n");
+    }
+
     // Test summary.
     pos = buf_printf(pos, "Passes completed: %i\r\n", pass_num);
     pos = buf_printf(pos, "Errors: %u\r\n", (uintptr_t)error_count);
@@ -383,6 +394,7 @@ static void slog_end(char *pos)
 }
 
 // Emit a complete log line in one call.
+VARARGS_NO_FP
 static void slog(const char *event, const char *fmt, ...)
 {
     char *pos = slog_begin(event);
@@ -658,13 +670,15 @@ void serial_log_tick(void)
          (uintptr_t)error_count);
 }
 
-void serial_log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual)
+void serial_log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual,
+                      const char *dimm)
 {
     if (!log_running || log_error_seen) return;
 
     log_error_seen = true;
 
-    slog("error", " type=%s test=%i cpu=%i addr=0x%x%03x expect=0x%x actual=0x%x",
+    slog("error", " type=%s test=%i cpu=%i addr=0x%x%03x expect=0x%x actual=0x%x%s%s",
          type, test_num, smp_my_cpu_num(),
-         (uintptr_t)page, (uintptr_t)offset, (uintptr_t)expect, (uintptr_t)actual);
+         (uintptr_t)page, (uintptr_t)offset, (uintptr_t)expect, (uintptr_t)actual,
+         dimm ? " dimm=" : "", dimm ? dimm : "");
 }

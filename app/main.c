@@ -50,6 +50,7 @@
 #include "display.h"
 #include "error.h"
 #include "reports.h"
+#include "splash.h"
 #include "test.h"
 
 #include "test_funcs.h"
@@ -418,11 +419,17 @@ static void global_init(void)
 
     config_init();
 
+    splash_start();
+
+    splash_status("Reading memory configuration...");
+
     memctrl_init();
 
     tty_init();
 
     serial_log_start();
+
+    splash_status("Starting CPU cores...");
 
     smp_init(smp_enabled);
 
@@ -442,6 +449,8 @@ static void global_init(void)
     // boot loader, e.g. the boot parameters, boot command line, and ACPI
     // tables. So do not access those data structures after this point.
 
+    splash_status("Initializing keyboard...");
+
     keyboard_init();
 
     // Later allocations must not alter the memory map.
@@ -454,6 +463,8 @@ static void global_init(void)
     cpu_temp_init();
 
     initial_config();
+
+    splash_end();
 
     clear_message_area();
 
@@ -475,6 +486,8 @@ static void global_init(void)
     } else if (enable_sm) {
         post_display_init();
     }
+
+    memctrl_decode_init();
 
     // Stack slots are indexed by CPU number, and the barriers touch the slot of every available CPU.
     size_t program_size = (_stacks - _start) + BSP_STACK_SIZE + (num_available_cpus - 1) * AP_STACK_SIZE;
@@ -744,7 +757,7 @@ static void test_all_windows(int my_cpu)
                     display_all_active();
                 }
             } else {
-                if (display_mode == 0) {
+                if (display_mode == DISPLAY_MODE_NA) {
                     display_active_cpu(my_cpu);
                 }
             }
@@ -1136,6 +1149,10 @@ void main(void)
             ticks_per_pass[pass_num] += ticks_per_test[pass_num][test_num];
         } else if (test_list[test_num].enabled) {
             serial_log_event(SLOG_TEST_END);
+            // A new error removes the banner to print its line: put it back.
+            if (error_count > 0 && !fail_banner_dismissed) {
+                display_big_status(false);
+            }
         }
 
         start_test = true;
@@ -1159,10 +1176,8 @@ void main(void)
             display_pass_count(pass_num);
             if (error_count == 0) {
                 display_status("Pass   ");
-                display_big_status(true);
-            } else {
-                display_big_status(false);
             }
+            display_pass_result(error_count == 0);
         }
     }
 }

@@ -13,6 +13,7 @@
 #include "keyboard.h"
 #include "smp.h"
 #include "display.h"
+#include "splash.h"
 
 #include <larchintrin.h>
 
@@ -191,6 +192,9 @@ void interrupt(struct system_context *system_context)
     // Never released: holding the UI lock keeps NUMA teams off the dump.
     spin_trylock(error_mutex);
     spin_trylock(ui_mutex);
+
+    splash_end();
+    screen_release();
 
     clear_message_area();
 

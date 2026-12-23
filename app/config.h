@@ -69,6 +69,7 @@ extern bool         enable_bench;
 extern bool         enable_mch_read;
 extern bool         enable_ecc_polling;
 extern bool         enable_numa;
+extern bool         enable_dimm_decode;
 
 extern bool         pause_at_start;
 extern bool         dark_mode;
@@ -83,8 +84,6 @@ extern bool         tty_new_line;
 extern uint32_t     tty_mmio_ref_clk;
 extern int          tty_mmio_stride;
 extern bool         tty_pl011;
-
-extern bool err_banner_redraw;
 
 void config_init(void);
 

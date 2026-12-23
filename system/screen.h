@@ -11,13 +11,24 @@
  * Copyright (C) 2020-2024 Martin Whitaker.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
+
+#include "font.h"
 
 /**
  * Screen size definitions. The screen size cannot be changed.
  */
 #define SCREEN_WIDTH    80
 #define SCREEN_HEIGHT   25
+
+/**
+ * The largest scale of the display in native graphics mode (twice the factor)
+ * and the size of the display in pixels at that scale.
+ */
+#define SCREEN_MAX_SCALE_X2     6
+#define SCREEN_MAX_PIXEL_WIDTH  (SCREEN_WIDTH  * FONT_WIDTH  * SCREEN_MAX_SCALE_X2 / 2)
+#define SCREEN_MAX_PIXEL_HEIGHT (SCREEN_HEIGHT * FONT_HEIGHT * SCREEN_MAX_SCALE_X2 / 2)
 
 typedef union {
     struct {
@@ -30,6 +41,19 @@ typedef union {
 } vga_char_t;
 
 typedef vga_char_t vga_buffer_t[SCREEN_HEIGHT][SCREEN_WIDTH];
+
+/**
+ * Description of a native-mode 32bpp framebuffer, for direct graphics drawing.
+ */
+typedef struct {
+    uintptr_t   base;
+    int         width;
+    int         height;
+    int         stride;         // in pixels
+    uint8_t     red_pos;
+    uint8_t     green_pos;
+    uint8_t     blue_pos;
+} screen_fb_t;
 
 /**
  * Colours that can be used for the foreground or background.
@@ -46,19 +70,6 @@ typedef enum {
 } screen_colour_t;
 
 /**
- * Colour Palette definition
- */
-typedef struct {
-    screen_colour_t background;
-    screen_colour_t foreground;
-    screen_colour_t title_background;
-    screen_colour_t title_foreground;
-    screen_colour_t footer_background;
-    screen_colour_t footer_foreground;
-    screen_colour_t popup_background;
-} screen_palette_t;
-
-/**
  * BIOS/UEFI(GOP) agnostic framebuffer copy
  */
 extern vga_buffer_t shadow_buffer;
@@ -73,6 +84,29 @@ extern vga_buffer_t shadow_buffer;
  * Initialise the display interface.
  */
 void screen_init(void);
+
+/**
+ * If in native graphics mode, fills in *fb and diverts text output to the
+ * shadow buffer until screen_release(), to free the framebuffer for drawing.
+ */
+bool screen_hold(screen_fb_t *fb);
+
+/**
+ * Returns true if screen_hold() is available (native graphics mode).
+ */
+bool screen_can_hold(void);
+
+/**
+ * Blanks the display and diverts text output to the shadow buffer until
+ * screen_release(). Available in every display mode.
+ */
+void screen_blank(void);
+
+/**
+ * Ends a screen_hold() or screen_blank(): clears the framebuffer and repaints
+ * the text display.
+ */
+void screen_release(void);
 
 /**
  * Set the foreground colour used for subsequent drawing operations.

@@ -175,7 +175,7 @@ static int pattern_check(int my_cpu, int round)
                     : invert;
                 testword_t actual = read_word(p);
                 if (unlikely(actual != expect)) {
-                    data_error(p, expect, actual, true);
+                    data_error(p, expect, actual, ERR_BADRAM | ERR_LOCATE);
                 }
             } while (p++ < pe); // test before increment in case pointer overflows
             do_tick(my_cpu);
@@ -190,11 +190,10 @@ static int fade_delay(int my_cpu, int sleep_secs)
 {
     int ticks = 0;
 
-    if (test_is_primary_context_master(my_cpu)) {
-        display_test_stage_description("fade over %i seconds", sleep_secs);
-    }
-    while (sleep_secs > 0) {
-        sleep_secs--;
+    for (int left = sleep_secs; left > 0; left--) {
+        if (test_is_primary_context_master(my_cpu)) {
+            display_test_stage_description("fade over %is (%is left)", sleep_secs, left);
+        }
         ticks++;
         if (my_cpu < 0) {
             continue;

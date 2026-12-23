@@ -15,6 +15,7 @@
 #include "smp.h"
 
 #include "display.h"
+#include "splash.h"
 
 #include "interrupt.h"
 
@@ -93,6 +94,9 @@ void interrupt(struct trap_regs *trap_regs)
     // Never released: holding the UI lock keeps NUMA teams off the dump.
     spin_trylock(error_mutex);
     spin_trylock(ui_mutex);
+
+    splash_end();
+    screen_release();
 
     clear_message_area();
 

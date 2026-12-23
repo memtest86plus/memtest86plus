@@ -8,6 +8,7 @@
 #include "bootparams.h"
 
 #include "font.h"
+#include "font_scale.h"
 #include "vmem.h"
 
 #include "string.h"
@@ -66,6 +67,15 @@ static uintptr_t lfb_stride;
 static uint32_t lfb_pallete[16];
 
 static lfb_rotate_t lfb_rotate = LFB_TOP_UP;
+
+static screen_fb_t native_fb;
+
+static int cell_width  = FONT_WIDTH;
+static int cell_height = FONT_HEIGHT;
+
+#if defined(SPLASH_SCREEN)
+static font_scale_t cell_scale;
+#endif
 
 static uint8_t current_attr = WHITE | BLUE << 4;
 
@@ -247,6 +257,47 @@ static void lfb24_put_char(int row, int col, uint8_t ch, uint8_t attr)
     }
 }
 
+#if defined(SPLASH_SCREEN)
+// Mixes the two colours of a partly covered pixel (native mode: 8 bits each).
+static uint32_t blend_colours(uint8_t attr, int coverage)
+{
+    const rgb_value_t *fg = &vga_pallete[attr % 16];
+    const rgb_value_t *bg = &vga_pallete[attr / 16];
+    int rest = FONT_FULL_COVERAGE - coverage;
+    return (uint32_t)((fg->r * coverage + bg->r * rest) / FONT_FULL_COVERAGE) << native_fb.red_pos
+         | (uint32_t)((fg->g * coverage + bg->g * rest) / FONT_FULL_COVERAGE) << native_fb.green_pos
+         | (uint32_t)((fg->b * coverage + bg->b * rest) / FONT_FULL_COVERAGE) << native_fb.blue_pos;
+}
+
+// Enlarged characters: rows without a slope are enlarged as they are. Kept out
+// of line and reached by a tail call, which uses less stack than when inlined.
+__attribute__((noinline))
+static void lfb32_put_scaled_char(int row, int col, uint8_t ch, uint8_t attr)
+{
+    uint32_t fg_colour = lfb_pallete[attr % 16];
+    uint32_t bg_colour = lfb_pallete[attr / 16];
+
+    uint32_t *pixel_row = (uint32_t *)lfb_base + row * cell_height * lfb_stride + col * cell_width;
+    for (int y = 0; y < cell_height; y++) {
+        uint8_t  font_row = font_data[ch][cell_scale.font_y[y]];
+        uint32_t steps    = font_row_steps(ch, cell_scale.font_y[y]);
+        if (steps == 0) {
+            for (int x = 0; x < cell_width; x++) {
+                pixel_row[x] = (font_row << cell_scale.font_x[x]) & 0x80 ? fg_colour : bg_colour;
+            }
+        } else {
+            for (int x = 0; x < cell_width; x++) {
+                int coverage = font_scale_coverage(&cell_scale, font_row, steps, x, y);
+                pixel_row[x] = (coverage == 0)                  ? bg_colour
+                             : (coverage == FONT_FULL_COVERAGE) ? fg_colour
+                             : blend_colours(attr, coverage);
+            }
+        }
+        pixel_row += lfb_stride;
+    }
+}
+#endif
+
 static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
 {
     if (shadow_buffer[row][col].ch   == ch &&
@@ -255,6 +306,13 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
 
     shadow_buffer[row][col].ch   = ch;
     shadow_buffer[row][col].attr = attr;
+
+#if defined(SPLASH_SCREEN)
+    if (cell_width != FONT_WIDTH) {
+        lfb32_put_scaled_char(row, col, ch, attr);
+        return;
+    }
+#endif
 
     uint32_t fg_colour = lfb_pallete[attr % 16];
     uint32_t bg_colour = lfb_pallete[attr / 16];
@@ -281,11 +339,33 @@ static void lfb32_put_char(int row, int col, uint8_t ch, uint8_t attr)
     }
 }
 
+static void hold_put_char(int row, int col, uint8_t ch, uint8_t attr)
+{
+    shadow_buffer[row][col].ch   = ch;
+    shadow_buffer[row][col].attr = attr;
+}
+
 static void (*put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static void (*held_put_char)(int, int, uint8_t, uint8_t) = vga_put_char;
+
+static bool screen_held = false;
 
 static void put_value(int row, int col, uint16_t value)
 {
     put_char(row, col, value % 256, value / 256);
+}
+
+// Clips a region to the screen. Returns false if nothing is left of it.
+static bool clip_region(int *start_row, int *start_col, int *end_row, int *end_col)
+{
+    if (*start_row < 0) *start_row = 0;
+    if (*start_col < 0) *start_col = 0;
+
+    if (*end_row >= SCREEN_HEIGHT) *end_row = SCREEN_HEIGHT - 1;
+    if (*end_col >= SCREEN_WIDTH)  *end_col = SCREEN_WIDTH  - 1;
+
+    return *start_row <= *end_row && *start_col <= *end_col;
 }
 
 //------------------------------------------------------------------------------
@@ -342,6 +422,38 @@ void screen_init(void)
 
         // The above clipping should guarantee the mapping never fails.
         lfb_base = map_region(lfb_base, lfb_height * lfb_stride, false);
+        lfb_base = set_write_combining(lfb_base, lfb_height * lfb_stride);
+
+        if ((screen_info->capabilities & LFB_CAPABILITY_MT_NATIVE) && lfb_bytes_per_pixel == 4 && !lfb_rotate) {
+            native_fb.base      = lfb_base;
+            native_fb.width     = lfb_width;
+            native_fb.height    = lfb_height;
+            native_fb.stride    = lfb_stride / 4;
+            native_fb.red_pos   = screen_info->red_pos;
+            native_fb.green_pos = screen_info->green_pos;
+            native_fb.blue_pos  = screen_info->blue_pos;
+
+            // Scale the display by the largest half-integer factor that fits.
+            int scale_x2 = SCREEN_MAX_SCALE_X2;
+            while (scale_x2 > 2 && (SCREEN_WIDTH  * FONT_WIDTH  * scale_x2 / 2 > lfb_width
+                                 || SCREEN_HEIGHT * FONT_HEIGHT * scale_x2 / 2 > lfb_height)) {
+                scale_x2--;
+            }
+            cell_width  = FONT_WIDTH  * scale_x2 / 2;
+            cell_height = FONT_HEIGHT * scale_x2 / 2;
+#if defined(SPLASH_SCREEN)
+            font_scale_init(&cell_scale, cell_width, cell_height);
+#endif
+            // On a larger screen, limit graphics to the text display area.
+            if (native_fb.width > SCREEN_MAX_PIXEL_WIDTH) {
+                native_fb.base += (native_fb.width - SCREEN_MAX_PIXEL_WIDTH) / 2 * lfb_bytes_per_pixel;
+                native_fb.width = SCREEN_MAX_PIXEL_WIDTH;
+            }
+            if (native_fb.height > SCREEN_MAX_PIXEL_HEIGHT) {
+                native_fb.base += (native_fb.height - SCREEN_MAX_PIXEL_HEIGHT) / 2 * lfb_stride;
+                native_fb.height = SCREEN_MAX_PIXEL_HEIGHT;
+            }
+        }
 
         // Blank the whole framebuffer.
         int pixels_per_word = sizeof(uint32_t) / lfb_bytes_per_pixel;
@@ -353,24 +465,14 @@ void screen_init(void)
             line += lfb_stride / sizeof(uint32_t);
         }
 
-        if (lfb_rotate) {
-            int excess_width = lfb_width - (SCREEN_HEIGHT * FONT_HEIGHT);
-            if (excess_width > 0) {
-                lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
-            }
-            int excess_height = lfb_height - (SCREEN_WIDTH * FONT_WIDTH);
-            if (excess_height > 0) {
-                lfb_base += (excess_height / 2) * lfb_stride;
-            }
-        } else {
-            int excess_width = lfb_width - (SCREEN_WIDTH * FONT_WIDTH);
-            if (excess_width > 0) {
-                lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
-            }
-            int excess_height = lfb_height - (SCREEN_HEIGHT * FONT_HEIGHT);
-            if (excess_height > 0) {
-                lfb_base += (excess_height / 2) * lfb_stride;
-            }
+        // Centre the display (rotated: on its side, at the font size).
+        int excess_width  = lfb_width  - (lfb_rotate ? SCREEN_HEIGHT * FONT_HEIGHT : SCREEN_WIDTH  * cell_width);
+        int excess_height = lfb_height - (lfb_rotate ? SCREEN_WIDTH  * FONT_WIDTH  : SCREEN_HEIGHT * cell_height);
+        if (excess_width > 0) {
+            lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
+        }
+        if (excess_height > 0) {
+            lfb_base += (excess_height / 2) * lfb_stride;
         }
 
         if (lfb_bytes_per_pixel != 3) {
@@ -389,6 +491,62 @@ void screen_init(void)
         }
     } else if (screen_info->orig_video_isVGA != VIDEO_TYPE_NONE) {
         vga_buffer = (vga_buffer_t *)(0xb8000);
+    }
+}
+
+bool screen_can_hold(void)
+{
+    return native_fb.base != 0;
+}
+
+bool screen_hold(screen_fb_t *fb)
+{
+    if (native_fb.base == 0 || screen_held) {
+        return false;
+    }
+    *fb = native_fb;
+    held_put_char = put_char;
+    put_char = hold_put_char;
+    screen_held = true;
+    return true;
+}
+
+void screen_blank(void)
+{
+    if (screen_held) return;
+
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            put_char(row, col, ' ', 0);
+            shadow_buffer[row][col] = cell;
+        }
+    }
+    held_put_char = put_char;
+    put_char = hold_put_char;
+    screen_held = true;
+}
+
+void screen_release(void)
+{
+    if (!screen_held) return;
+    screen_held = false;
+    put_char = held_put_char;
+
+    uint32_t *line = (uint32_t *)native_fb.base;
+    for (int y = 0; y < native_fb.height; y++) {
+        for (int x = 0; x < native_fb.width; x++) {
+            line[x] = 0;
+        }
+        line += native_fb.stride;
+    }
+    // Invert the shadow copy so that put_char() can't skip any cell.
+    for (int row = 0; row < SCREEN_HEIGHT; row++) {
+        for (int col = 0; col < SCREEN_WIDTH; col++) {
+            vga_char_t cell = shadow_buffer[row][col];
+            shadow_buffer[row][col].value = ~cell.value;
+            put_char(row, col, cell.ch, cell.attr);
+        }
     }
 }
 
@@ -413,14 +571,7 @@ void clear_screen(void)
 
 void clear_screen_region(int start_row, int start_col, int end_row, int end_col)
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
-
-    if (end_row >= SCREEN_HEIGHT) end_row = SCREEN_HEIGHT - 1;
-    if (end_col >= SCREEN_WIDTH)  end_col = SCREEN_WIDTH  - 1;
-
-    if (start_row > end_row) return;
-    if (start_col > end_col) return;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     for (int row = start_row; row <= end_row; row++) {
         for (int col = start_col; col <= end_col; col++) {
@@ -431,14 +582,7 @@ void clear_screen_region(int start_row, int start_col, int end_row, int end_col)
 
 void scroll_screen_region(int start_row, int start_col, int end_row, int end_col)
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
-
-    if (end_row >= SCREEN_HEIGHT) end_row = SCREEN_HEIGHT - 1;
-    if (end_col >= SCREEN_WIDTH)  end_col = SCREEN_WIDTH  - 1;
-
-    if (start_row > end_row) return;
-    if (start_col > end_col) return;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     for (int row = start_row; row <= end_row; row++) {
         for (int col = start_col; col <= end_col; col++) {
@@ -453,14 +597,11 @@ void scroll_screen_region(int start_row, int start_col, int end_row, int end_col
 
 void save_screen_region(int start_row, int start_col, int end_row, int end_col, uint16_t buffer[])
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     uint16_t *dst = &buffer[0];
     for (int row = start_row; row <= end_row; row++) {
-        if (row >= SCREEN_HEIGHT) break;
         for (int col = start_col; col <= end_col; col++) {
-            if (col >= SCREEN_WIDTH) break;
             *dst++ = shadow_buffer[row][col].value;
         }
     }
@@ -468,14 +609,11 @@ void save_screen_region(int start_row, int start_col, int end_row, int end_col, 
 
 void restore_screen_region(int start_row, int start_col, int end_row, int end_col, const uint16_t buffer[])
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     const uint16_t *src = &buffer[0];
     for (int row = start_row; row <= end_row; row++) {
-        if (row >= SCREEN_HEIGHT) break;
         for (int col = start_col; col <= end_col; col++) {
-            if (col >= SCREEN_WIDTH) break;
             put_value(row, col, *src++);
         }
     }

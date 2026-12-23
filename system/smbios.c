@@ -15,8 +15,6 @@
 #include "spd.h"
 #include "smbios.h"
 
-#define LINE_DMI 23
-
 static const uint8_t *table_start = NULL;
 static uint32_t table_length = 0; // 16-bit in SMBIOS v2, 32-bit in SMBIOS v3.
 
@@ -36,6 +34,12 @@ uint8_t dmi_memory_device_type;
 struct mem_dev *dmi_memory_devices[MAX_DMI_MEM_DEVICES];
 int dmi_num_memory_devices = 0;
 
+dmi_slot_info_t dmi_slot_info[MAX_DMI_MEM_DEVICES];
+int dmi_num_slots = 0;
+
+// dmi_slot_info[] index + 1 of each SPD slot, 0 = none (BSS-safe default).
+static uint8_t spd_slot_dmi[MAX_SPD_SLOT];
+
 // Cached copies of board manufacturer and product name, saved at boot
 // before memory testing can overwrite the original SMBIOS table data.
 #define DMI_STRING_MAX  64
@@ -53,6 +57,7 @@ static char dmi_bios_version[DMI_STRING_MAX];
 static char dmi_bios_date[16];
 
 static bool copy_dmi_string(char *dst, size_t dst_size, struct tstruct_header *header, uint8_t string_idx);
+static uint64_t memdev_size_kb(const struct mem_dev *md);
 
 static char *get_tstruct_string(struct tstruct_header *header, uint16_t maxlen, int n)
 {
@@ -201,6 +206,17 @@ static int parse_dmi(uint16_t numstructs)
             if (mdev->size != 0 && dmi_num_memory_devices < MAX_DMI_MEM_DEVICES) {
                 dmi_memory_devices[dmi_num_memory_devices++] = mdev;
             }
+            // Value copy of every socket, for the DIMM slot labels.
+            if (dmi_num_slots < MAX_DMI_MEM_DEVICES) {
+                dmi_slot_info_t *si = &dmi_slot_info[dmi_num_slots++];
+                uint64_t size_kb = memdev_size_kb(mdev);
+                si->size_mb = (mdev->size == 0) ? 0 : (size_kb >= 1024) ? size_kb / 1024 : DMI_SLOT_SIZE_UNKNOWN;
+                si->form    = mdev->form;
+                copy_dmi_string(si->locator, sizeof(si->locator), &mdev->header, mdev->dev_locator);
+                copy_dmi_string(si->bank,    sizeof(si->bank),    &mdev->header, mdev->bank_locator);
+                copy_dmi_string(si->serial,  sizeof(si->serial),  &mdev->header, mdev->serialnum);
+                copy_dmi_string(si->part,    sizeof(si->part),    &mdev->header, mdev->partnum);
+            }
         }
 
         dmi += header->length;
@@ -213,6 +229,7 @@ static int parse_dmi(uint16_t numstructs)
             dmi_memory_device = NULL;
             dmi_memory_device_type = 0;
             dmi_num_memory_devices = 0;
+            dmi_num_slots = 0;
             return -1;
         }
 
@@ -230,6 +247,7 @@ static int parse_dmi(uint16_t numstructs)
             dmi_memory_device = NULL;
             dmi_memory_device_type = 0;
             dmi_num_memory_devices = 0;
+            dmi_num_slots = 0;
             return -1;
         }
     }
@@ -286,9 +304,40 @@ static void override_cpu_model(void)
 }
 #endif
 
-// Snapshot the serial numbers and BIOS info before the memory tests overwrite the table.
+// Board manufacturer and product, from type 2, else type 1 (always present).
+// The cast is fine: both structs have them at the same offsets.
+static void capture_board_info(void)
+{
+    struct system_info *ptr = dmi_baseboard_info != NULL ?
+                              (struct system_info *)dmi_baseboard_info : dmi_system_info;
+    if (ptr == NULL) {
+        return;
+    }
+
+    uint16_t struct_length = table_length - ((uint8_t *)&ptr->header - (uint8_t *)table_start);
+
+    const char *sys_man = get_tstruct_string(&ptr->header, struct_length, ptr->manufacturer);
+    const char *sys_sku = get_tstruct_string(&ptr->header, struct_length, ptr->productname);
+    if (sys_man == NULL || sys_sku == NULL || sys_man[0] == '\0' || sys_sku[0] == '\0') {
+        return;
+    }
+
+    size_t len1 = strlen(sys_man);
+    size_t len2 = strlen(sys_sku);
+    if (len1 > DMI_STRING_MAX - 1) len1 = DMI_STRING_MAX - 1;
+    if (len2 > DMI_STRING_MAX - 1) len2 = DMI_STRING_MAX - 1;
+    memcpy(dmi_board_manufacturer, sys_man, len1);
+    dmi_board_manufacturer[len1] = '\0';
+    memcpy(dmi_board_product, sys_sku, len2);
+    dmi_board_product[len2] = '\0';
+    dmi_board_info_valid = true;
+}
+
+// Snapshot the DMI strings before the memory tests overwrite the table.
 static void capture_dmi_strings(void)
 {
+    capture_board_info();
+
     if (dmi_bios_info != NULL) {
         copy_dmi_string(dmi_bios_version, sizeof(dmi_bios_version),
                         &dmi_bios_info->header, dmi_bios_info->version);
@@ -420,52 +469,6 @@ void get_smbios_bios_info(const char **version, const char **date)
 {
     *version = dmi_bios_version[0] != '\0' ? dmi_bios_version : NULL;
     *date = dmi_bios_date[0] != '\0' ? dmi_bios_date : NULL;
-}
-
-void print_smbios_startup_info(void)
-{
-    // Use baseboard info (struct type 2) as primary source of information,
-    // and fall back to system info (struct type 1). Indeed, while the later
-    // may contain less useful information than the former, its presence is
-    // mandated by the successive revisions of the SMBIOS standard.
-    // NOTE: we can get away with this ugly cast because the offsets of
-    // .manufacturer and .productname are the same in system_info and baseboard_info.
-
-    struct system_info *ptr = dmi_baseboard_info != NULL ?
-                              (struct system_info *)dmi_baseboard_info : dmi_system_info;
-
-    if (ptr != NULL) {
-        char *sys_man, *sys_sku;
-
-        int sl1, sl2, dmicol;
-
-        uint16_t struct_length = table_length - ((uint8_t *)&ptr->header - (uint8_t *)table_start);
-
-        sys_man = get_tstruct_string(&ptr->header, struct_length, ptr->manufacturer);
-        if (sys_man != NULL) {
-            sl1 = strlen(sys_man);
-
-            sys_sku = get_tstruct_string(&ptr->header, struct_length, ptr->productname);
-            if (sys_sku != NULL) {
-                sl2 = strlen(sys_sku);
-
-                if (sl1 && sl2) {
-                    dmicol = 40 - ((sl1 + sl2) / 2);
-                    dmicol = prints(LINE_DMI, dmicol, sys_man);
-                    prints(LINE_DMI, dmicol + 1, sys_sku);
-
-                    // Cache copies for later use (memory tests overwrite SMBIOS data).
-                    int len1 = sl1 < DMI_STRING_MAX - 1 ? sl1 : DMI_STRING_MAX - 1;
-                    memcpy(dmi_board_manufacturer, sys_man, len1);
-                    dmi_board_manufacturer[len1] = '\0';
-                    int len2 = sl2 < DMI_STRING_MAX - 1 ? sl2 : DMI_STRING_MAX - 1;
-                    memcpy(dmi_board_product, sys_sku, len2);
-                    dmi_board_product[len2] = '\0';
-                    dmi_board_info_valid = true;
-                }
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------
@@ -759,4 +762,92 @@ void print_dmi_memory_info(void)
     for (int i = 0; i < num_groups && i < MAX_SPD_SLOT; i++) {
         print_dmi_mem_group(&groups[i], ROW_SPD + i);
     }
+}
+
+// ---------------------------------------------
+// SPD slot to Type 17 matching (DIMM slot labels)
+// ---------------------------------------------
+
+// Most firmware prints the four SPD serial bytes as hex, in either byte order.
+static bool serial_match(const spd_info *spdi, const dmi_slot_info_t *si)
+{
+    uint32_t s = spdi->serial;
+    const char *str = si->serial;
+
+    if (s == 0 || s == UINT32_MAX || si->size_mb == 0) {
+        return false;
+    }
+    if (str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
+        str += 2;
+    }
+    size_t len = strlen(str);
+    if (len == 0 || len > 8) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (!isxdigit(str[i])) {
+            return false;
+        }
+    }
+    uint32_t dmi_serial = hexstr2int(str);
+    uint32_t swapped = (s >> 24) | ((s >> 8) & 0xFF00) | ((s << 8) & 0xFF0000) | (s << 24);
+    return dmi_serial == s || dmi_serial == swapped;
+}
+
+void smbios_map_spd_slots(const uint8_t *slot_order)
+{
+    int  num_spd = 0;
+    bool by_serial = true;
+
+    for (int slot = 0; slot < MAX_SPD_SLOT; slot++) {
+        spd_slot_dmi[slot] = 0;
+        if (!spd_slot_cache[slot].isValid) {
+            continue;
+        }
+        num_spd++;
+        int match = -1;
+        for (int i = 0; i < dmi_num_slots; i++) {
+            if (serial_match(&spd_slot_cache[slot], &dmi_slot_info[i])) {
+                match = (match < 0) ? i : MAX_DMI_MEM_DEVICES;
+            }
+        }
+        for (int prev = 0; prev < slot; prev++) {
+            if (match >= 0 && spd_slot_dmi[prev] == match + 1) {
+                match = MAX_DMI_MEM_DEVICES;
+            }
+        }
+        if (match < 0 || match >= MAX_DMI_MEM_DEVICES) {
+            by_serial = false;
+        } else {
+            spd_slot_dmi[slot] = match + 1;
+        }
+    }
+    if (num_spd == 0 || by_serial) {
+        return;
+    }
+
+    // Fallback: firmware lists sockets by channel then DIMM, as slot_order.
+    int num_dmi = 0;
+    for (int i = 0; i < dmi_num_slots; i++) {
+        if (dmi_slot_info[i].size_mb != 0) {
+            num_dmi++;
+        }
+    }
+    int i = 0;
+    for (int n = 0; n < MAX_SPD_SLOT; n++) {
+        int slot = slot_order[n];
+        spd_slot_dmi[slot] = 0;
+        if (num_dmi != num_spd || !spd_slot_cache[slot].isValid) {
+            continue;
+        }
+        while (dmi_slot_info[i].size_mb == 0) {
+            i++;
+        }
+        spd_slot_dmi[slot] = ++i;
+    }
+}
+
+int smbios_spd_slot_dmi(int slot)
+{
+    return spd_slot_dmi[slot] - 1;
 }

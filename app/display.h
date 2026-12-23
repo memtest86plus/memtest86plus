@@ -21,7 +21,36 @@
 
 #include "test.h"
 
+#define ROW_TITLE       0                   // title, CPU model
+
+// Left panel rows.
+#define ROW_CPU_CLK     1
+#define ROW_L1_CACHE    2
+#define ROW_L2_CACHE    3
+#define ROW_L3_CACHE    4
+#define ROW_MEMORY      5
+#define ROW_CPU         7                   // topology, threading
+#define ROW_USING       8                   // RAM timings or active cores
+
+// Right panel rows.
+#define ROW_PASS        1
+#define ROW_TEST        2
+#define ROW_TEST_NAME   3
+#define ROW_TESTING     4
+#define ROW_PATTERN     5
+#define ROW_STATUS      7                   // run time, status, spinner
+#define ROW_COUNTS      8                   // pass and error counts
+
+#define COL_TOPO        5
+#define COL_SIZE        9                   // cache and memory sizes
+#define COL_SPEED       18                  // cache and memory speeds, CPU temperature
+#define COL_INFO_END    27                  // last column of the left panel
+#define COL_PERCENT     34
+#define COL_TEST        39                  // progress bars and test details
+#define COL_TESTING_END (SCREEN_WIDTH - 7)  // the paging / NUMA mode follows
+
 #define ROW_SPD         13
+#define ROW_DMI         23
 
 #define ROW_MESSAGE_T   10
 #define ROW_MESSAGE_B   (SCREEN_HEIGHT - 2)
@@ -30,6 +59,23 @@
 #define ROW_SCROLL_B    (SCREEN_HEIGHT - 2)
 
 #define ROW_FOOTER      (SCREEN_HEIGHT - 1)
+#define COL_FOOTER_MSG  58
+#define FOOTER_KEYS     ROW_FOOTER, 0, ROW_FOOTER, COL_FOOTER_MSG - 1
+
+// Origin and size of the pop-up window.
+#define POP_R           3
+#define POP_C           21
+
+#define POP_W           38
+#define POP_H           18
+
+#define POP_LAST_R      (POP_R + POP_H - 1)
+#define POP_LAST_C      (POP_C + POP_W - 1)
+
+#define POP_REGION      POP_R, POP_C, POP_LAST_R, POP_LAST_C
+
+#define POP_LM          (POP_C + 3)         // left margin
+#define POP_LI          (POP_C + 5)         // list indent
 
 #define BAR_LENGTH      40
 
@@ -43,181 +89,169 @@ typedef enum {
     DISPLAY_MODE_IMC
 } display_mode_t;
 
+/**
+ * The colours of a theme.
+ */
+typedef struct {
+    screen_colour_t background;
+    screen_colour_t foreground;
+    screen_colour_t title_background;
+    screen_colour_t title_foreground;
+    screen_colour_t footer_background;
+    screen_colour_t footer_foreground;
+    screen_colour_t popup_background;
+    screen_colour_t popup_foreground;
+} screen_palette_t;
+
+// Prints at (row, col), then clears the rest of the old text up to last_col.
+#define print_line(row, col, last_col, ...) \
+    do { \
+        int print_end = printf(row, col, __VA_ARGS__); \
+        clear_screen_region(row, print_end, row, last_col); \
+    } while (0)
+
 #define display_cpu_model(str) \
-    prints(0, 30, str)
+    prints(ROW_TITLE, 30, str)
 
 #define display_cpu_clk(freq) \
-    printf(1, 10, "%iMHz", freq)
+    printf(ROW_CPU_CLK, 10, "%iMHz", freq)
 
-#define display_cpu_temperature(actual_cpu_temp, max_cpu_temp, offset) \
-    { \
-        clear_screen_region(1, 18, 1, 27); \
-        printf(1, 25 - offset, "%i/%i%cC", actual_cpu_temp, max_cpu_temp, 0xF8); \
-    }
+// Right-aligned on column 26: the padding overwrites the previous text.
+#define display_cpu_temperature(actual_cpu_temp, max_cpu_temp) \
+    printf(ROW_CPU_CLK, COL_SPEED, "%*i/%i%cC", 6 - TEMP_LEN(max_cpu_temp), actual_cpu_temp, max_cpu_temp, 0xF8)
 
 #define display_cpu_addr_mode(str) \
-    prints(4, 75, str)
+    prints(ROW_TESTING, 75, str)
 
 #define display_numa_mode(active) \
-    prints(4, 74, (active) ? "[NUMA]" : "      ")
+    prints(ROW_TESTING, 74, (active) ? "[NUMA]" : "      ")
 
 #define display_l1_cache_size(size) \
-    printf(2, 9, "%6kB", (uintptr_t)(size))
+    printf(ROW_L1_CACHE, COL_SIZE, "%6kB", (uintptr_t)(size))
 
 #define display_l2_cache_size(size) \
-    printf(3, 9, "%6kB", (uintptr_t)(size))
+    printf(ROW_L2_CACHE, COL_SIZE, "%6kB", (uintptr_t)(size))
 
 #define display_l3_cache_size(size) \
-    printf(4, 9, "%6kB", (uintptr_t)(size))
+    printf(ROW_L3_CACHE, COL_SIZE, "%6kB", (uintptr_t)(size))
 
 #define display_memory_size(size) \
-    printf(5, 9, "%6kB", (uintptr_t)(size))
+    printf(ROW_MEMORY, COL_SIZE, "%6kB", (uintptr_t)(size))
 
 #define display_l1_cache_speed(speed) \
-    printf(2, 18, "%S6kB/s", (uintptr_t)(speed))
+    printf(ROW_L1_CACHE, COL_SPEED, "%S6kB/s", (uintptr_t)(speed))
 
 #define display_l2_cache_speed(speed) \
-    printf(3, 18, "%S6kB/s", (uintptr_t)(speed))
+    printf(ROW_L2_CACHE, COL_SPEED, "%S6kB/s", (uintptr_t)(speed))
 
 #define display_l3_cache_speed(speed) \
-    printf(4, 18, "%S6kB/s", (uintptr_t)(speed))
+    printf(ROW_L3_CACHE, COL_SPEED, "%S6kB/s", (uintptr_t)(speed))
 
 #define display_ram_speed(speed) \
-    printf(5, 18, "%S6kB/s", (uintptr_t)(speed))
+    printf(ROW_MEMORY, COL_SPEED, "%S6kB/s", (uintptr_t)(speed))
 
 #define display_ram_temperature(ram_temp, idx) \
     printf(idx+ROW_SPD, SCREEN_WIDTH-4, "%i%cC", ram_temp, 0xF8);
 
 #define display_status(status) \
-    prints(7, 68, status)
+    prints(ROW_STATUS, 68, status)
 
 #define display_threading(nb, mode) \
-    { \
-        clear_screen_region(7, 31, 7, 41); \
-        printf(7, 31, "%uT (%s)", nb, mode); \
-    }
+    print_line(ROW_CPU, 31, 41, "%uT (%s)", nb, mode)
 
 #define display_threading_disabled() \
-    { \
-        clear_screen_region(7, 31, 7, 41); \
-        prints(7, 31, "Disabled"); \
-    }
+    print_line(ROW_CPU, 31, 41, "Disabled")
 
 #define display_cpu_topo_hybrid(num_pcores, num_ecores, num_threads) \
-    { \
-        clear_screen_region(7, 5, 7, 25); \
-        printf(7, 5, "%uP+%uE-Cores (%uT)", num_pcores, num_ecores, num_threads); \
-    }
+    print_line(ROW_CPU, COL_TOPO, 25, "%uP+%uE-Cores (%uT)", num_pcores, num_ecores, num_threads)
 
 #define display_cpu_topo_hybrid_short(num_threads) \
-    printf(7, 5, "%u Threads (Hybrid)", num_threads)
+    printf(ROW_CPU, COL_TOPO, "%u Threads (Hybrid)", num_threads)
 
 #define display_cpu_topo_multi_socket(num_sockets, num_cores, num_threads) \
-    printf(7, 5, "%uS / %uC / %uT", num_sockets, num_cores, num_threads)
+    printf(ROW_CPU, COL_TOPO, "%uS / %uC / %uT", num_sockets, num_cores, num_threads)
 
 #define display_cpu_topo( num_cores, num_threads) \
-    printf(7, 5, "%u Cores %u Threads", num_cores, num_threads)
+    printf(ROW_CPU, COL_TOPO, "%u Cores %u Threads", num_cores, num_threads)
 
 #define display_cpu_topo_short( num_cores, num_threads) \
-    printf(7, 5, "%u Cores (%uT)",  num_cores, num_threads)
+    printf(ROW_CPU, COL_TOPO, "%u Cores (%uT)",  num_cores, num_threads)
 
 #define display_spec_mode(mode) \
-    prints(8,0, mode);
+    prints(ROW_USING, 0, mode);
 
 #define display_spec_ddr5(freq, type, cl, cl_dec, rcd, rp, ras) \
-    printf(8,5, "%s-%u / CAS %u%s-%u-%u-%u", \
+    printf(ROW_USING, 5, "%s-%u / CAS %u%s-%u-%u-%u", \
                 type, freq, cl, cl_dec?".5":"", rcd, rp, ras);
 
 #define display_spec_ddr(freq, type, cl, cl_dec, rcd, rp, ras) \
-    printf(8,5, "%uMHz (%s-%u) CAS %u%s-%u-%u-%u", \
+    printf(ROW_USING, 5, "%uMHz (%s-%u) CAS %u%s-%u-%u-%u", \
                 freq / 2, type, freq, cl, cl_dec?".5":"", rcd, rp, ras);
 
 #define display_spec_sdr(freq, type, cl, rcd, rp, ras) \
-    printf(8,5, "%uMHz (%s PC%u) CAS %u-%u-%u-%u", \
+    printf(ROW_USING, 5, "%uMHz (%s PC%u) CAS %u-%u-%u-%u", \
                 freq, type, freq, cl, rcd, rp, ras);
 
-#define display_dmi_mb(sys_ma, sys_sku) \
-    dmicol = prints(23, dmicol, sys_man); \
-    prints(23, dmicol + 1, sys_sku);
-
 #define display_active_cpu(cpu_num) \
-    prints(8, 7, "Core #"); \
-    printi(8, 13, cpu_num, 3, false, true)
+    prints(ROW_USING, 7, "Core #"); \
+    printi(ROW_USING, 13, cpu_num, 3, false, true)
 
 #define display_all_active() \
-    prints(8, 7, "All Cores")
+    prints(ROW_USING, 7, "All Cores")
 
 #define display_spinner(spin_state) \
-    printc(7, 77, spin_state)
+    printc(ROW_STATUS, 77, spin_state)
 
 #define display_pass_percentage(pct) \
-    printi(1, 34, pct, 3, false, false)
+    printi(ROW_PASS, COL_PERCENT, pct, 3, false, false)
 
 #define display_pass_bar(length) \
-    while (length > pass_bar_length) {          \
-        printc(1, 39 + pass_bar_length, '#');   \
-        pass_bar_length++;                      \
+    while (length > pass_bar_length) {                      \
+        printc(ROW_PASS, COL_TEST + pass_bar_length, 0xfe); \
+        pass_bar_length++;                                  \
     }
 
 #define display_test_percentage(pct) \
-    printi(2, 34, pct, 3, false, false)
+    printi(ROW_TEST, COL_PERCENT, pct, 3, false, false)
 
 #define display_test_bar(length) \
-    while (length > test_bar_length) {          \
-        printc(2, 39 + test_bar_length, '#');   \
-        test_bar_length++;                      \
+    while (length > test_bar_length) {                      \
+        printc(ROW_TEST, COL_TEST + test_bar_length, 0xfe); \
+        test_bar_length++;                                  \
     }
 
 #define display_test_number(number) \
-    printi(3, 36, number, 2, false, true)
+    printi(ROW_TEST_NAME, 36, number, 2, false, true)
 
 #define display_test_description(str) \
-    prints(3, 39, str)
+    prints(ROW_TEST_NAME, COL_TEST, str)
 
 #define display_test_addresses(pb, pe, total) \
-    { \
-        clear_screen_region(4, 39, 4, SCREEN_WIDTH - 7); \
-        printf(4, 39, "%kB - %kB [%kB of %kB]", pb, pe, (pe) - (pb), total); \
-    }
+    print_line(ROW_TESTING, COL_TEST, COL_TESTING_END, "%kB - %kB [%kB of %kB]", pb, pe, (pe) - (pb), total)
 
 #define display_test_stage_description(...) \
-    { \
-        clear_screen_region(4, 39, 4, SCREEN_WIDTH - 7); \
-        printf(4, 39, __VA_ARGS__); \
-    }
+    print_line(ROW_TESTING, COL_TEST, COL_TESTING_END, __VA_ARGS__)
 
 #define display_test_pattern_name(str) \
-    { \
-        clear_screen_region(5, 39, 5, SCREEN_WIDTH - 1); \
-        prints(5, 39, str); \
-    }
+    print_line(ROW_PATTERN, COL_TEST, SCREEN_WIDTH - 1, "%s", str)
 
 #define display_test_pattern_value(pattern) \
-    { \
-        clear_screen_region(5, 39, 5, SCREEN_WIDTH - 1); \
-        printf(5, 39, "0x%0*x", TESTWORD_DIGITS, pattern); \
-    }
+    print_line(ROW_PATTERN, COL_TEST, SCREEN_WIDTH - 1, "0x%0*x", TESTWORD_DIGITS, pattern)
 
 #define display_test_pattern_values(pattern, offset) \
-    { \
-        clear_screen_region(5, 39, 5, SCREEN_WIDTH - 1); \
-        printf(5, 39, "0x%0*x - %i", TESTWORD_DIGITS, pattern, offset); \
-    }
+    print_line(ROW_PATTERN, COL_TEST, SCREEN_WIDTH - 1, "0x%0*x - %i", TESTWORD_DIGITS, pattern, offset)
 
 #define display_run_time(hours, mins, secs) \
-    printf(7, 50, "%2i:%02i:%02i", hours, mins, secs)
+    printf(ROW_STATUS, 50, "%2i:%02i:%02i", hours, mins, secs)
 
 #define display_pass_count(count) \
-    printi(8, 51, count, 0, false, true)
+    printi(ROW_COUNTS, 51, count, 0, false, true)
 
-#define display_err_count_without_ecc(count) \
-    printi(8, 68, count, 0, false, true)
+#define display_err_count(count) \
+    printi(ROW_COUNTS, ecc_status.ecc_enabled ? 62 : 68, count, 0, false, true)
 
-#define display_err_count_with_ecc(count_err, count_ecc) \
-    { \
-        printi(8, 62, count_err, 0, false, true); \
-        printi(8, 74, count_ecc, 0, false, true); \
-    }
+#define display_ecc_count(count) \
+    printi(ROW_COUNTS, 74, count, 0, false, true)
 
 #define clear_message_area() \
     { \
@@ -237,25 +271,18 @@ typedef enum {
 #define display_notice_with_args(length, ...) \
     printf(ROW_MESSAGE_T + 8, (SCREEN_WIDTH - length) / 2, __VA_ARGS__)
 
-#define clear_footer_message() \
-    { \
-        set_background_colour(palette.foreground); \
-        clear_screen_region(ROW_FOOTER, 56, ROW_FOOTER, SCREEN_WIDTH - 1); \
-        set_background_colour(palette.background);  \
-    }
-
 #define display_footer_message(str) \
     { \
         set_foreground_colour(palette.footer_foreground);  \
-        prints(ROW_FOOTER, 56, str);  \
-        set_foreground_colour(palette.footer_background); \
+        prints(ROW_FOOTER, COL_FOOTER_MSG, str);  \
+        set_foreground_colour(palette.foreground); \
     }
 
 #define trace(my_cpu, ...) \
     if (enable_trace) do_trace(my_cpu, __VA_ARGS__)
 
 #define display_msr_failed_flag() \
-    printc(0, SCREEN_WIDTH - 1, '*');
+    printc(ROW_TITLE, SCREEN_WIDTH - 1, '*');
 
 extern int scroll_message_row;
 
@@ -264,6 +291,8 @@ extern uint64_t run_start_time;
 extern display_mode_t display_mode;
 
 extern screen_palette_t palette;
+
+extern bool fail_banner_dismissed;
 
 void display_init(void);
 
@@ -285,6 +314,12 @@ void display_big_status(bool pass);
 
 void restore_big_status(void);
 
+/**
+ * Shows the result of a completed pass: the graphical result page if it is
+ * available, else the PASS/FAIL banner.
+ */
+void display_pass_result(bool pass);
+
 void check_input(void);
 
 /**
@@ -293,7 +328,7 @@ void check_input(void);
 void display_reset_ui_owner(void);
 
 /**
- * Runs the once-per-second UI and error updates (NUMA UI owner, bit-fade delay).
+ * Updates the run time and spinner, and runs the once-per-second updates.
  */
 void update_timed_ui(void);
 

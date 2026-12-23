@@ -112,6 +112,11 @@ static const char legacy_keymap[] = {
     /* 0x51 */   0,  // keypad
     /* 0x52 */   0,  // keypad
     /* 0x53 */   0,  // keypad
+    /* 0x54 */   0,
+    /* 0x55 */   0,
+    /* 0x56 */   0,
+    /* 0x57 */   0,  // F11
+    /* 0x58 */ F12,
 };
 
 // Convert USB HID keycodes to characters.
@@ -185,7 +190,7 @@ static const char usb_hid_keymap[] = {
     /* 0x42 */ '9',  // F9
     /* 0x43 */ '0',  // F10
     /* 0x44 */   0,  // F11
-    /* 0x45 */   0,  // F12
+    /* 0x45 */ F12,
     /* 0x46 */   0,  // Print Screen
     /* 0x47 */   0,  // Scroll Lock
     /* 0x48 */   0,  // Pause
@@ -329,6 +334,8 @@ static char get_vt220_sequence2(void)
             ch1 = '9'; break;  // VT220 F9
           case '1':
             ch1 = '0'; break;  // VT220 F10
+          case '4':
+            ch1 = F12; break;  // VT220 F12
           default:
             ch1 = '\0'; break; // unrecognised key
         }
