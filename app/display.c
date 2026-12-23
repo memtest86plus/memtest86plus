@@ -149,27 +149,27 @@ void display_init(void)
 
     set_foreground_colour(palette.title_foreground);
     set_background_colour(palette.title_background);
-    clear_screen_region(0, 0, 0, 27);
-    prints(0, 0, "      Memtest86+ v" MT_VERSION);
+    clear_screen_region(ROW_TITLE, 0, ROW_TITLE, COL_INFO_END);
+    prints(ROW_TITLE, 0, "      Memtest86+ v" MT_VERSION);
     set_foreground_colour(RED);
-    printc(0, 15, '+');
+    printc(ROW_TITLE, 15, '+');
     set_foreground_colour(palette.foreground);
     set_background_colour(palette.background);
-    prints(1, 0, "CLK/Temp:   N/A             | Pass   %");
-    prints(2, 0, "L1 Cache:   N/A             | Test   %");
-    prints(3, 0, "L2 Cache:   N/A             | Test #");
-    prints(4, 0, "L3 Cache:   N/A             | Testing:");
-    prints(5, 0, "Memory  :   N/A             | Pattern:");
-//  prints(6, 0, "--------------------------------------------------------------------------------");
-    prints(7, 0, "CPU:                      SMP: N/A        | Time:           Status: Init.");
-    prints(8, 0, "Using:                                    | Pass:           Errors:");
-//  prints(9, 0, "--------------------------------------------------------------------------------");
+    prints(ROW_CPU_CLK,  0, "CLK/Temp:   N/A             | Pass   %");
+    prints(ROW_L1_CACHE, 0, "L1 Cache:   N/A             | Test   %");
+    prints(ROW_L2_CACHE, 0, "L2 Cache:   N/A             | Test #");
+    prints(ROW_L3_CACHE, 0, "L3 Cache:   N/A             | Testing:");
+    prints(ROW_MEMORY,   0, "Memory  :   N/A             | Pattern:");
+//  prints(6,            0, "--------------------------------------------------------------------------------");
+    prints(ROW_CPU,      0, "CPU:                      SMP: N/A        | Time:           Status: Init.");
+    prints(ROW_USING,    0, "Using:                                    | Pass:           Errors:");
+//  prints(9,            0, "--------------------------------------------------------------------------------");
 
     if (ecc_status.ecc_enabled) {
-        prints(8, 57, "Err:        ECC:");
+        prints(ROW_COUNTS, 57, "Err:        ECC:");
     }
 
-    for (int i = 0;i < 80; i++) {
+    for (int i = 0; i < SCREEN_WIDTH; i++) {
         print_char(6, i, 0xc4);
         print_char(9, i, 0xc4);
     }
@@ -355,15 +355,15 @@ void display_start_run(void)
         clear_message_area();
     }
 
-    clear_screen_region(7, 49, 7, 57);                      // run time
+    clear_screen_region(ROW_STATUS, 49, ROW_STATUS, 57);                    // run time
 
     if (ecc_status.ecc_enabled) {
-        clear_screen_region(8, 49, 8, 53);                  // pass number
-        clear_screen_region(8, 61, 8, 68);                  // error count
-        clear_screen_region(8, 74, 8, SCREEN_WIDTH - 1);    // ecc error count
+        clear_screen_region(ROW_COUNTS, 49, ROW_COUNTS, 53);                // pass number
+        clear_screen_region(ROW_COUNTS, 61, ROW_COUNTS, 68);                // error count
+        clear_screen_region(ROW_COUNTS, 74, ROW_COUNTS, SCREEN_WIDTH - 1);  // ecc error count
     } else {
-        clear_screen_region(8, 49, 8, 59);                  // pass number
-        clear_screen_region(8, 68, 8, SCREEN_WIDTH - 1);    // error count
+        clear_screen_region(ROW_COUNTS, 49, ROW_COUNTS, 59);                // pass number
+        clear_screen_region(ROW_COUNTS, 68, ROW_COUNTS, SCREEN_WIDTH - 1);  // error count
     }
 
     display_pass_count(0);
@@ -384,7 +384,7 @@ void display_start_run(void)
 
 void display_start_pass(void)
 {
-    clear_screen_region(1, 39, 1, SCREEN_WIDTH - 1);    // progress bar
+    clear_screen_region(ROW_PASS, COL_TEST, ROW_PASS, SCREEN_WIDTH - 1);    // progress bar
     display_pass_percentage(0);
     pass_bar_length = 0;
     pass_ticks = 0;
@@ -392,23 +392,15 @@ void display_start_pass(void)
 
 void display_start_test(void)
 {
-    clear_screen_region(2, 39, 3, SCREEN_WIDTH - 1);    // progress bar, test details
-    clear_screen_region(4, 39, 4, SCREEN_WIDTH - 7);    // Avoid erasing paging/NUMA mode
-    clear_screen_region(5, 39, 5, SCREEN_WIDTH - 1);
-    clear_screen_region(3, 36, 3, 37);                  // test number
+    clear_screen_region(ROW_TEST, COL_TEST, ROW_TEST_NAME, SCREEN_WIDTH - 1);   // progress bar, test details
+    clear_screen_region(ROW_TESTING, COL_TEST, ROW_TESTING, COL_TESTING_END);   // Avoid erasing paging/NUMA mode
+    clear_screen_region(ROW_PATTERN, COL_TEST, ROW_PATTERN, SCREEN_WIDTH - 1);
+    clear_screen_region(ROW_TEST_NAME, 36, ROW_TEST_NAME, 37);                  // test number
     display_test_percentage(0);
     display_test_number(test_num);
     display_test_description(test_list[test_num].description);
     test_bar_length = 0;
     test_ticks = 0;
-
-#if 0
-    uint64_t current_time = get_tsc();
-    int secs = (current_time - run_start_time) / (1000 * (uint64_t)clks_per_msec);
-    int mins  = secs / 60; secs %= 60;
-    int hours = mins / 60; mins %= 60;
-    do_trace(0, "T %i: %i:%02i:%02i", test_num, hours, mins, secs);
-#endif
 }
 
 static int progress_pct(int ticks, int total)
@@ -470,9 +462,9 @@ void display_test_addresses_numa(void)
     if (!spin_trylock(ui_mutex)) {
         return;
     }
-    int print_end = printf(4, 39, "%i/%i jobs [%kB/%kB]", (uintptr_t)numa_active_jobs(),
+    int print_end = printf(ROW_TESTING, COL_TEST, "%i/%i jobs [%kB/%kB]", (uintptr_t)numa_active_jobs(),
                            (uintptr_t)jobs, tested << 2, num_pages_to_test << 2);
-    clear_screen_region(4, print_end, 4, SCREEN_WIDTH - 7);
+    clear_screen_region(ROW_TESTING, print_end, ROW_TESTING, COL_TESTING_END);
     spin_unlock(ui_mutex);
 }
 

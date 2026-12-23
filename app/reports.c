@@ -36,11 +36,6 @@
 
 #define RESULTS_BUF_SIZE    8192
 
-#define POP_R       3
-#define POP_C       21
-#define POP_W       38
-#define POP_LI      (POP_C + 5)
-
 #define MILLISEC    1000
 
 #define SERIAL_LOG_INTERVAL     10  // Seconds between serial log progress lines.
