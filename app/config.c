@@ -55,6 +55,7 @@
 //------------------------------------------------------------------------------
 
 static uint16_t popup_save_buffer[POP_W * POP_H];
+static uint16_t footer_save_buffer[COL_FOOTER_MSG];
 
 static bool     smt_siblings_present = false;
 
@@ -461,8 +462,52 @@ static void display_error_message(int row, const char *message)
     clear_popup_row(row);
     set_foreground_colour(YELLOW);
     prints(row, POP_LM, message);
-    set_foreground_colour(WHITE);
+    set_foreground_colour(palette.popup_foreground);
     if (enable_tty) tty_send_region(POP_REGION);
+}
+
+static void set_row_colours(int row, uint8_t attr)
+{
+    for (int col = POP_C + 1; col < POP_LAST_C; col++) {
+        vga_char_t cell = shadow_buffer[row][col];
+        cell.attr = attr;
+        restore_screen_region(row, col, row, col, &cell.value);
+    }
+}
+
+// Waits for a key in a menu with its entries on rows POP_R+3 to last_row.
+// Up / down move the highlighted entry, Enter returns its function key.
+static char menu_key(int *row, int last_row)
+{
+    uint8_t normal = palette.popup_background << 4 | palette.popup_foreground;
+    uint8_t bar    = palette.popup_foreground << 4 | palette.popup_background;
+
+    while (true) {
+        set_row_colours(*row, bar);
+        if (enable_tty) {
+            tty_send_region(POP_REGION);
+        }
+        char ch;
+        while ((ch = get_key()) == '\0') {
+            usleep(1000);
+        }
+        if (ch == '\n') {
+            return (*row == last_row) ? '0' : '1' + (*row - (POP_R+3));
+        }
+        if (ch != 'u' && ch != 'd') {
+            return ch;
+        }
+        set_row_colours(*row, normal);
+        // Blank and greyed lines are skipped.
+        do {
+            *row += (ch == 'd') ? 1 : -1;
+            if (*row > last_row) {
+                *row = POP_R+3;
+            } else if (*row < POP_R+3) {
+                *row = last_row;
+            }
+        } while (shadow_buffer[*row][POP_LI].value != (normal << 8 | '<'));
+    }
 }
 
 static void display_selection_header(int row, int max_num, int offset)
@@ -471,9 +516,9 @@ static void display_selection_header(int row, int max_num, int offset)
 
     prints(row, POP_LM, "Current selection:");
     if (max_num >= SEL_AREA) {
-        prints(row, POP_LM+18, "  (scroll U D)");
-        printc(row, POP_LM+28, 0x18);
-        printc(row, POP_LM+30, 0x19);
+        prints(row, POP_LM+18, "  (scroll L R)");
+        printc(row, POP_LM+28, 0x1b);
+        printc(row, POP_LM+30, 0x1a);
     }
     row++;
     printi(row, POP_LM-2, offset, 3, false, false);
@@ -554,7 +599,7 @@ static bool add_test_range()
 static void test_selection_menu(void)
 {
     clear_screen_region(POP_REGION);
-    prints(POP_R+1, POP_LM, "Test Selection:");
+    prints(POP_R+1, POP_LM, "\xfe Test Selection \xfe");
     prints(POP_R+3, POP_LI, "<F1>  Clear selection");
     prints(POP_R+4, POP_LI, "<F2>  Remove one test");
     prints(POP_R+5, POP_LI, "<F3>  Add one test");
@@ -567,17 +612,12 @@ static void test_selection_menu(void)
         display_enabled(POP_R+12, i, test_list[i].enabled);
     }
 
-    bool tty_update = enable_tty;
+    int sel = POP_R+3;
     bool exit_menu = false;
     while (!exit_menu) {
         bool changed = false;
 
-        if (tty_update) {
-            tty_send_region(POP_REGION);
-        }
-        tty_update = enable_tty;
-
-        switch (get_key()) {
+        switch (menu_key(&sel, POP_R+8)) {
           case '1':
             changed = set_all_tests(false);
             break;
@@ -608,8 +648,6 @@ static void test_selection_menu(void)
             }
           } break;
           default:
-            usleep(1000);
-            tty_update = false;
             break;
         }
         if (changed) {
@@ -624,24 +662,19 @@ static void test_selection_menu(void)
 static void address_range_menu(void)
 {
     clear_screen_region(POP_REGION);
-    prints(POP_R+1, POP_LM, "Address Range:");
+    prints(POP_R+1, POP_LM, "\xfe Address Range \xfe");
     prints(POP_R+3, POP_LI, "<F1>  Set lower limit");
     prints(POP_R+4, POP_LI, "<F2>  Set upper limit");
     prints(POP_R+5, POP_LI, "<F3>  Test all memory");
     prints(POP_R+6, POP_LI, "<F10> Exit menu");
     printf(POP_R+8, POP_LM, "Current range: %kB - %kB", pm_limit_lower << 2, pm_limit_upper << 2);
 
-    bool tty_update = enable_tty;
+    int sel = POP_R+3;
     bool exit_menu = false;
     while (!exit_menu) {
         bool changed = false;
 
-        if (tty_update) {
-            tty_send_region(POP_REGION);
-        }
-        tty_update = enable_tty;
-
-        switch (get_key()) {
+        switch (menu_key(&sel, POP_R+6)) {
           case '1': {
             display_input_message(POP_R+10, "Enter lower limit: ");
             uintptr_t page = read_value(POP_R+10, POP_LM+19, 15, -PAGE_SHIFT);
@@ -674,8 +707,6 @@ static void address_range_menu(void)
             exit_menu = true;
             break;
           default:
-            usleep(1000);
-            tty_update = false;
             break;
         }
         if (changed) {
@@ -700,22 +731,17 @@ static void set_cpu_mode(cpu_mode_t mode)
 static void cpu_mode_menu(void)
 {
     clear_screen_region(POP_REGION);
-    prints(POP_R+1, POP_LM, "CPU Sequencing Mode:");
+    prints(POP_R+1, POP_LM, "\xfe CPU Sequencing Mode \xfe");
     prints(POP_R+3, POP_LI, "<F1>  Parallel    (PAR)");
     prints(POP_R+4, POP_LI, "<F2>  Sequential  (SEQ)");
     prints(POP_R+5, POP_LI, "<F3>  Round robin (RR)");
     prints(POP_R+6, POP_LI, "<F10> Exit menu");
     printc(POP_R+3+cpu_mode, POP_LM, '*');
 
-    bool tty_update = enable_tty;
+    int sel = POP_R+3+cpu_mode;
     bool exit_menu = false;
     while (!exit_menu) {
-        int ch = get_key();
-
-        if (tty_update) {
-            tty_send_region(POP_REGION);
-        }
-        tty_update = enable_tty;
+        int ch = menu_key(&sel, POP_R+6);
 
         switch (ch) {
           case '1':
@@ -723,22 +749,10 @@ static void cpu_mode_menu(void)
           case '3':
             set_cpu_mode(ch - '1');
             break;
-          case 'u':
-            if (cpu_mode > 0) {
-                set_cpu_mode(cpu_mode - 1);
-            }
-            break;
-          case 'd':
-            if (cpu_mode < 2) {
-                set_cpu_mode(cpu_mode + 1);
-            }
-            break;
           case '0':
             exit_menu = true;
             break;
           default:
-            usleep(1000);
-            tty_update = false;
             break;
         }
     }
@@ -756,7 +770,7 @@ static void set_error_mode(error_mode_t mode)
 static void error_mode_menu(void)
 {
     clear_screen_region(POP_REGION);
-    prints(POP_R+1, POP_LM, "Error Reporting Mode:");
+    prints(POP_R+1, POP_LM, "\xfe Error Reporting Mode \xfe");
     prints(POP_R+3, POP_LI, "<F1>  Error counts only");
     prints(POP_R+4, POP_LI, "<F2>  Error summary");
     prints(POP_R+5, POP_LI, "<F3>  Individual errors");
@@ -766,16 +780,10 @@ static void error_mode_menu(void)
     prints(POP_R+9, POP_LI, "<F10> Exit menu");
     printc(POP_R+3+error_mode, POP_LM, '*');
 
-    bool tty_update = enable_tty;
+    int sel = POP_R+3+error_mode;
     bool exit_menu = false;
     while (!exit_menu) {
-        int ch = get_key();
-
-        if (tty_update) {
-            tty_send_region(POP_REGION);
-        }
-
-        tty_update = enable_tty;
+        int ch = menu_key(&sel, POP_R+9);
 
         switch (ch) {
           case '1':
@@ -786,22 +794,10 @@ static void error_mode_menu(void)
           case '6':
             set_error_mode(ch - '1');
             break;
-          case 'u':
-            if (error_mode > 0) {
-                set_error_mode(error_mode - 1);
-            }
-            break;
-          case 'd':
-            if (error_mode < 5) {
-                set_error_mode(error_mode + 1);
-            }
-            break;
           case '0':
             exit_menu = true;
             break;
           default:
-            usleep(1000);
-            tty_update = false;
             break;
         }
     }
@@ -886,7 +882,7 @@ static void cpu_selection_menu(void)
     int display_offset = 0;
 
     clear_screen_region(POP_REGION);
-    prints(POP_R+1, POP_LM, "CPU Selection:");
+    prints(POP_R+1, POP_LM, "\xfe CPU Selection \xfe");
     prints(POP_R+3, POP_LI, "<F1>  Clear selection");
     prints(POP_R+4, POP_LI, "<F2>  Remove one CPU");
     prints(POP_R+5, POP_LI, "<F3>  Add one CPU");
@@ -910,10 +906,11 @@ static void cpu_selection_menu(void)
 
     display_cpu_selection(display_offset);
 
+    int sel = POP_R+3;
     bool exit_menu = false;
     while (!exit_menu) {
         bool changed = false;
-        switch (get_key()) {
+        switch (menu_key(&sel, POP_R+10)) {
           case '1':
             changed = set_all_cpus(false, display_offset);
             break;
@@ -942,13 +939,13 @@ static void cpu_selection_menu(void)
                 changed = true;
             }
             break;
-          case 'u':
+          case 'l':
             if (display_offset >= SEL_W) {
                 display_offset -= SEL_W;
                 display_cpu_selection(display_offset);
             }
             break;
-          case 'd':
+          case 'r':
             if (display_offset < (num_available_cpus - SEL_AREA)) {
                 display_offset += SEL_W;
                 display_cpu_selection(display_offset);
@@ -959,7 +956,6 @@ static void cpu_selection_menu(void)
             exit_menu = true;
             break;
           default:
-            usleep(1000);
             break;
         }
         if (changed) {
@@ -974,21 +970,15 @@ static void boot_options_menu(void)
 {
     clear_screen_region(POP_REGION);
 
-    bool tty_update = enable_tty;
+    int sel = POP_R+3;
     bool exit_menu = false;
     while (!exit_menu) {
-        prints(POP_R+1, POP_LM, "Boot options:");
-        printf(POP_R+3, POP_LI, "<F1>  Boot trace %s", enable_trace ? "disable" : "enable");
-        printf(POP_R+4, POP_LI, "<F2>  ECC polling %s", enable_ecc_polling ? "disable" : "enable");
+        prints(POP_R+1, POP_LM, "\xfe Boot options \xfe");
+        printf(POP_R+3, POP_LI, "<F1>  Boot trace %s", enable_trace ? "disable" : "enable ");
+        printf(POP_R+4, POP_LI, "<F2>  ECC polling %s", enable_ecc_polling ? "disable" : "enable ");
         prints(POP_R+9, POP_LI, "<F10> Exit menu");
 
-        if (tty_update) {
-            tty_send_region(POP_REGION);
-        }
-
-        tty_update = enable_tty;
-
-        switch (get_key()) {
+        switch (menu_key(&sel, POP_R+9)) {
           case '1':
             enable_trace = !enable_trace;
             break;
@@ -999,8 +989,6 @@ static void boot_options_menu(void)
             exit_menu = true;
             break;
           default:
-            usleep(1000);
-            tty_update = false;
             break;
         }
     }
@@ -1050,15 +1038,25 @@ void config_init(void)
 void config_menu(bool initial)
 {
     save_screen_region(POP_REGION, popup_save_buffer);
-    set_background_colour(BLACK);
+    set_background_colour(palette.popup_background);
     clear_screen_region(POP_REGION);
+
+    save_screen_region(FOOTER_KEYS, footer_save_buffer);
+    set_foreground_colour(palette.footer_foreground);
+    prints(ROW_FOOTER, 0, " <Up/Down> Select  <Enter> Confirm  <F10> Exit menu       ");
+    set_foreground_colour(palette.popup_foreground);
+
+    if (enable_tty) {
+        tty_send_region(FOOTER_KEYS);
+    }
 
     cpu_mode_t   old_cpu_mode   = cpu_mode;
 
-    bool tty_update = enable_tty;
+    int sel = POP_R+3;
+    int last_row = initial ? POP_R+11 : POP_R+8;
     bool exit_menu = false;
     while (!exit_menu) {
-        prints(POP_R+1,  POP_LM, "Settings:");
+        prints(POP_R+1,  POP_LM, "\xfe Settings \xfe");
         prints(POP_R+3,  POP_LI, "<F1>  Test selection");
         prints(POP_R+4,  POP_LI, "<F2>  Address range");
         prints(POP_R+5,  POP_LI, "<F3>  CPU sequencing mode");
@@ -1066,11 +1064,10 @@ void config_menu(bool initial)
         if (initial) {
             if (!smp_enabled)  set_foreground_colour(BOLD+BLACK);
             prints(POP_R+7,  POP_LI, "<F5>  CPU selection");
-            if (!smp_enabled)  set_foreground_colour(WHITE);
+            if (!smp_enabled)  set_foreground_colour(palette.popup_foreground);
             printf(POP_R+8,  POP_LI, "<F6>  CPU Temperature %s", enable_temp_cpu ? "disable" : "enable ");
             printf(POP_R+9,  POP_LI, "<F7>  RAM Temperature %s", enable_temp_ram ? "disable" : "enable ");
             prints(POP_R+10, POP_LI, "<F8>  Boot options");
-            prints(POP_R+11, POP_LI, "<F10> Exit menu");
         } else {
             prints(POP_R+7,  POP_LI, "<F5>  Skip current test");
             if (usb_mass_storage_found || usb_hcd_available()) {
@@ -1081,19 +1078,12 @@ void config_menu(bool initial)
                 } else {
                     prints(POP_R+8,  POP_LI, "<F6>  Save results to USB");
                 }
-                prints(POP_R+9,  POP_LI, "<F10> Exit menu");
-            } else {
-                prints(POP_R+8,  POP_LI, "<F10> Exit menu");
+                last_row = POP_R+9;
             }
         }
+        prints(last_row, POP_LI, "<F10> Exit menu");
 
-        if (tty_update) {
-            tty_send_region(POP_REGION);
-        }
-
-        tty_update = enable_tty;
-
-        switch (get_key()) {
+        switch (menu_key(&sel, last_row)) {
           case '1':
             test_selection_menu();
             break;
@@ -1139,17 +1129,18 @@ void config_menu(bool initial)
             exit_menu = true;
             break;
           default:
-            usleep(1000);
-            tty_update = false;
             break;
         }
     }
 
     restore_screen_region(POP_REGION, popup_save_buffer);
+    restore_screen_region(FOOTER_KEYS, footer_save_buffer);
+    set_foreground_colour(palette.foreground);
     set_background_colour(palette.background);
 
     if (enable_tty) {
         tty_send_region(POP_REGION);
+        tty_send_region(FOOTER_KEYS);
     }
 
     if (cpu_mode != old_cpu_mode) {
