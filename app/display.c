@@ -499,10 +499,13 @@ void display_test_addresses_numa(void)
 
 void display_error_count(void)
 {
+    if (error_count > 0) {
+        set_foreground_colour(BOLD + RED);
+    }
+    display_err_count(error_count);
+    set_foreground_colour(palette.foreground);
     if (ecc_status.ecc_enabled) {
-        display_err_count_with_ecc(error_count, error_count_cecc);
-    } else {
-        display_err_count_without_ecc(error_count);
+        display_ecc_count(error_count_cecc);
     }
 }
 

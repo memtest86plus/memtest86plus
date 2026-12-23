@@ -272,17 +272,19 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             break;
         }
         if (new_header) {
+            set_foreground_colour(BOLD + WHITE);
 #if TESTWORD_WIDTH > 32
             //                  columns:  0---------1---------2---------3---------4---------5---------6---------7---------
-            display_pinned_message(0, 0, "pCPU  Pass  Test  Failing Address        Expected          Found           ");
-            display_pinned_message(1, 0, "----  ----  ----  ---------------------  ----------------  ----------------");
-            //                  fields:    NN   NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXXXXXXXXXX  XXXXXXXXXXXXXXXX
+            display_pinned_message(0, 0, "CPU  Pass  Test  Failing Address        Expected          Found           ");
+            display_pinned_message(1, 0, "---  ----  ----  ---------------------  ----------------  ----------------");
+            //                  fields:   NNN  NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXXXXXXXXXX  XXXXXXXXXXXXXXXX
 #else
             //                  columns:  0---------1---------2---------3---------4---------5---------6---------7---------
-            display_pinned_message(0, 0, "pCPU  Pass  Test  Failing Address        Expected  Found     Err Bits");
-            display_pinned_message(1, 0, "----  ----  ----  ---------------------  --------  --------  --------");
-            //                  fields:    NN   NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXX  XXXXXXXX  XXXXXXXX
+            display_pinned_message(0, 0, "CPU  Pass  Test  Failing Address        Expected  Found     Err Bits");
+            display_pinned_message(1, 0, "---  ----  ----  ---------------------  --------  --------  --------");
+            //                  fields:   NNN  NNNN   NN   PPPPPPPPPOOO (N.NN?B)  XXXXXXXX  XXXXXXXX  XXXXXXXX
 #endif
+            set_foreground_colour(WHITE);
         }
         if (new_address) {
             // Only the master CPU may poll the keyboard: polling from other
@@ -292,22 +294,30 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
             }
             scroll();
 
-            set_foreground_colour(YELLOW);
+            set_foreground_colour(BOLD + WHITE);
 
-            display_scrolled_message(0, " %2i   %4i   %2i   %09x%03x (%kB)",
+            display_scrolled_message(0, "%3i  %4i   %2i   %09x%03x (%kB)",
                                      type != CECC_ERROR ? smp_my_cpu_num() : ecc_status.core,
                                      pass_num, test_num, page, offset, page << 2);
 
             if (type == PARITY_ERROR) {
-                display_scrolled_message(41, "%s", "Parity error detected near this address");
+                display_scrolled_message(40, "%s", "Parity error detected near this address");
             } else if (type == CECC_ERROR) {
-                display_scrolled_message(41, "%s%2i", "Correctable ECC Error - CH#", ecc_status.channel);
+                display_scrolled_message(40, "%s%2i", "Correctable ECC Error - CH#", ecc_status.channel);
             } else {
 #if TESTWORD_WIDTH > 32
-                display_scrolled_message(41, "%016x  %016x", good, bad);
+                display_scrolled_message(40, "%016x  %016x", good, bad);
 #else
-                display_scrolled_message(41, "%08x  %08x  %08x  %i", good, bad, xor, error_count);
+                display_scrolled_message(40, "%08x  %08x  %08x", good, bad, xor);
 #endif
+                // Reprint in red the digits of Found that differ.
+                set_foreground_colour(BOLD + RED);
+                for (int i = 0; i < TESTWORD_DIGITS; i++) {
+                    if (xor >> (4 * i) & 0xf) {
+                        int col = 40 + 2 * TESTWORD_DIGITS + 1 - i;
+                        print_char(scroll_message_row, col, shadow_buffer[scroll_message_row][col].ch);
+                    }
+                }
             }
 
             set_foreground_colour(WHITE);
@@ -415,7 +425,9 @@ void error_update(void)
 
         // Only fail if error is uncorrected
         if (error_count > 0) {
+            set_foreground_colour(BOLD + RED);
             display_status("Failed!");
+            set_foreground_colour(WHITE);
 
             // Display FAIL banner on first uncorrectable error
             if (error_count == 1) {
