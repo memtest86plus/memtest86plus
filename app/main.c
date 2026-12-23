@@ -771,7 +771,7 @@ static void test_all_windows(int my_cpu)
                 // Relocation may disrupt the test.
                 window_num = 1;
             }
-            if (window_num == 0 && pm_limit_lower >= LOW_LOAD_LIMIT) {
+            if (window_num == 0 && pm_limit_lower >= (LOW_LOAD_LIMIT >> PAGE_SHIFT)) {
                 // Avoid unnecessary relocation.
                 window_num = 1;
             }
