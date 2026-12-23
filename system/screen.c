@@ -288,6 +288,18 @@ static void put_value(int row, int col, uint16_t value)
     put_char(row, col, value % 256, value / 256);
 }
 
+// Clips a region to the screen. Returns false if nothing is left of it.
+static bool clip_region(int *start_row, int *start_col, int *end_row, int *end_col)
+{
+    if (*start_row < 0) *start_row = 0;
+    if (*start_col < 0) *start_col = 0;
+
+    if (*end_row >= SCREEN_HEIGHT) *end_row = SCREEN_HEIGHT - 1;
+    if (*end_col >= SCREEN_WIDTH)  *end_col = SCREEN_WIDTH  - 1;
+
+    return *start_row <= *end_row && *start_col <= *end_col;
+}
+
 //------------------------------------------------------------------------------
 // Public Functions
 //------------------------------------------------------------------------------
@@ -354,24 +366,14 @@ void screen_init(void)
             line += lfb_stride / sizeof(uint32_t);
         }
 
-        if (lfb_rotate) {
-            int excess_width = lfb_width - (SCREEN_HEIGHT * FONT_HEIGHT);
-            if (excess_width > 0) {
-                lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
-            }
-            int excess_height = lfb_height - (SCREEN_WIDTH * FONT_WIDTH);
-            if (excess_height > 0) {
-                lfb_base += (excess_height / 2) * lfb_stride;
-            }
-        } else {
-            int excess_width = lfb_width - (SCREEN_WIDTH * FONT_WIDTH);
-            if (excess_width > 0) {
-                lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
-            }
-            int excess_height = lfb_height - (SCREEN_HEIGHT * FONT_HEIGHT);
-            if (excess_height > 0) {
-                lfb_base += (excess_height / 2) * lfb_stride;
-            }
+        // Centre the display (rotated: on its side, at the font size).
+        int excess_width  = lfb_width  - (lfb_rotate ? SCREEN_HEIGHT * FONT_HEIGHT : SCREEN_WIDTH  * FONT_WIDTH);
+        int excess_height = lfb_height - (lfb_rotate ? SCREEN_WIDTH  * FONT_WIDTH  : SCREEN_HEIGHT * FONT_HEIGHT);
+        if (excess_width > 0) {
+            lfb_base += (excess_width / 2) * lfb_bytes_per_pixel;
+        }
+        if (excess_height > 0) {
+            lfb_base += (excess_height / 2) * lfb_stride;
         }
 
         if (lfb_bytes_per_pixel != 3) {
@@ -414,14 +416,7 @@ void clear_screen(void)
 
 void clear_screen_region(int start_row, int start_col, int end_row, int end_col)
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
-
-    if (end_row >= SCREEN_HEIGHT) end_row = SCREEN_HEIGHT - 1;
-    if (end_col >= SCREEN_WIDTH)  end_col = SCREEN_WIDTH  - 1;
-
-    if (start_row > end_row) return;
-    if (start_col > end_col) return;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     for (int row = start_row; row <= end_row; row++) {
         for (int col = start_col; col <= end_col; col++) {
@@ -432,14 +427,7 @@ void clear_screen_region(int start_row, int start_col, int end_row, int end_col)
 
 void scroll_screen_region(int start_row, int start_col, int end_row, int end_col)
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
-
-    if (end_row >= SCREEN_HEIGHT) end_row = SCREEN_HEIGHT - 1;
-    if (end_col >= SCREEN_WIDTH)  end_col = SCREEN_WIDTH  - 1;
-
-    if (start_row > end_row) return;
-    if (start_col > end_col) return;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     for (int row = start_row; row <= end_row; row++) {
         for (int col = start_col; col <= end_col; col++) {
@@ -454,14 +442,11 @@ void scroll_screen_region(int start_row, int start_col, int end_row, int end_col
 
 void save_screen_region(int start_row, int start_col, int end_row, int end_col, uint16_t buffer[])
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     uint16_t *dst = &buffer[0];
     for (int row = start_row; row <= end_row; row++) {
-        if (row >= SCREEN_HEIGHT) break;
         for (int col = start_col; col <= end_col; col++) {
-            if (col >= SCREEN_WIDTH) break;
             *dst++ = shadow_buffer[row][col].value;
         }
     }
@@ -469,14 +454,11 @@ void save_screen_region(int start_row, int start_col, int end_row, int end_col, 
 
 void restore_screen_region(int start_row, int start_col, int end_row, int end_col, const uint16_t buffer[])
 {
-    if (start_row < 0) start_row = 0;
-    if (start_col < 0) start_col = 0;
+    if (!clip_region(&start_row, &start_col, &end_row, &end_col)) return;
 
     const uint16_t *src = &buffer[0];
     for (int row = start_row; row <= end_row; row++) {
-        if (row >= SCREEN_HEIGHT) break;
         for (int col = start_col; col <= end_col; col++) {
-            if (col >= SCREEN_WIDTH) break;
             put_value(row, col, *src++);
         }
     }

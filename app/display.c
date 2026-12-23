@@ -713,7 +713,8 @@ static void ui_errors_and_hw(void)
     timed_update_done = true;
 }
 
-// The once-per-second updates of the NUMA UI owner and of the bit-fade delay on CPU 0.
+// Run time, spinner and once-per-second updates, called by the master, the
+// NUMA UI owner and the bit-fade delay.
 void update_timed_ui(void)
 {
     int act_sec = 0;
@@ -803,7 +804,6 @@ void do_tick(int my_cpu)
         return;
     }
 
-    int act_sec = 0;
     bool use_spin_wait = (power_save < POWER_SAVE_HIGH);
     if (use_spin_wait) {
         barrier_spin_wait(run_barrier);
@@ -827,71 +827,7 @@ void do_tick(int my_cpu)
     }
 
     display_progress_tick();
-
-    bool update_spinner = true;
-    if (clks_per_msec > 0) {
-        uint64_t current_time = get_tsc();
-
-        int secs  = (current_time - run_start_time) / (1000 * (uint64_t)clks_per_msec);
-        int mins  = secs / 60; secs %= 60; act_sec = secs;
-        int hours = mins / 60; mins %= 60;
-        display_run_time(hours, mins, secs);
-
-        if (current_time >= next_spin_time) {
-            next_spin_time = current_time + SPINNER_PERIOD * clks_per_msec;
-        } else {
-            update_spinner = false;
-        }
-    }
-
-    /* ---------------
-     * Timed functions
-     * --------------- */
-
-    // update spinner every SPINNER_PERIOD ms
-    if (update_spinner) {
-        spin_idx = (spin_idx + 1) % NUM_SPIN_STATES;
-        display_spinner(spin_state[spin_idx]);
-    }
-
-    // This only tick one time per second
-    if (!timed_update_done) {
-
-        // A corrupted stack canary means a CPU overran its stack slot and may
-        // have corrupted the thread-local barrier flags below it (see boot.h).
-        static int last_overflow_cpu = -1;
-        int overflow_cpu = stack_canary_check();
-        if (overflow_cpu >= 0 && overflow_cpu != last_overflow_cpu) {
-            last_overflow_cpu = overflow_cpu;
-            do_trace(overflow_cpu, "CPU stack overflow detected - test results are unreliable");
-        }
-
-        // Display FAIL banner if (new) errors detected
-        if (err_banner_redraw && !big_status_displayed && error_count > 1) {
-            display_big_status(false);
-        }
-
-        // Check ECC Errors
-        memctrl_poll_ecc();
-
-        // Update temperature
-        display_temperature();
-
-        // Update TTY one time every TTY_UPDATE_PERIOD second(s)
-        if (enable_tty) {
-
-            if (act_sec % tty_update_period == 0) {
-                tty_partial_redraw();
-            }
-        }
-
-        timed_update_done = true;
-    }
-
-    if (act_sec != prev_sec) {
-        prev_sec = act_sec;
-        timed_update_done = false;
-    }
+    update_timed_ui();
 }
 
 VARARGS_NO_FP

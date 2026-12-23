@@ -317,7 +317,7 @@ void check_input(void);
 void display_reset_ui_owner(void);
 
 /**
- * Runs the once-per-second UI and error updates (NUMA UI owner, bit-fade delay).
+ * Updates the run time and spinner, and runs the once-per-second updates.
  */
 void update_timed_ui(void);
 
