@@ -13,11 +13,21 @@
 
 #include <stdint.h>
 
+#include "font.h"
+
 /**
  * Screen size definitions. The screen size cannot be changed.
  */
 #define SCREEN_WIDTH    80
 #define SCREEN_HEIGHT   25
+
+/**
+ * The largest scale of the display in native graphics mode (twice the factor)
+ * and the size of the display in pixels at that scale.
+ */
+#define SCREEN_MAX_SCALE_X2     6
+#define SCREEN_MAX_PIXEL_WIDTH  (SCREEN_WIDTH  * FONT_WIDTH  * SCREEN_MAX_SCALE_X2 / 2)
+#define SCREEN_MAX_PIXEL_HEIGHT (SCREEN_HEIGHT * FONT_HEIGHT * SCREEN_MAX_SCALE_X2 / 2)
 
 typedef union {
     struct {
