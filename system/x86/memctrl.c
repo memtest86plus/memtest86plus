@@ -222,6 +222,7 @@ void memctrl_init(void)
         get_imc_config_intel_adl();
         break;
       case IMC_ARL:
+      case IMC_ARL_UH:
       case IMC_MTL:
       case IMC_LNL:
       case IMC_PTL:
