@@ -64,7 +64,8 @@ static const screen_palette_t palettes[2] = {
         .title_foreground  = BLACK,
         .footer_background = WHITE,
         .footer_foreground = BLUE,
-        .popup_background  = BLACK
+        .popup_background  = BLACK,
+        .popup_foreground  = WHITE
     },
     {
         .background        = BLACK,
@@ -73,7 +74,8 @@ static const screen_palette_t palettes[2] = {
         .title_foreground  = BLACK,
         .footer_background = WHITE,
         .footer_foreground = BLACK,
-        .popup_background  = WHITE
+        .popup_background  = WHITE,
+        .popup_foreground  = BLACK
     }
 };
 
