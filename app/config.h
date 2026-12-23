@@ -84,8 +84,6 @@ extern uint32_t     tty_mmio_ref_clk;
 extern int          tty_mmio_stride;
 extern bool         tty_pl011;
 
-extern bool err_banner_redraw;
-
 void config_init(void);
 
 void config_menu(bool initial);
