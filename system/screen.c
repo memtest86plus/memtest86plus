@@ -444,6 +444,15 @@ void screen_init(void)
 #if defined(SPLASH_SCREEN)
             font_scale_init(&cell_scale, cell_width, cell_height);
 #endif
+            // On a larger screen, limit graphics to the text display area.
+            if (native_fb.width > SCREEN_MAX_PIXEL_WIDTH) {
+                native_fb.base += (native_fb.width - SCREEN_MAX_PIXEL_WIDTH) / 2 * lfb_bytes_per_pixel;
+                native_fb.width = SCREEN_MAX_PIXEL_WIDTH;
+            }
+            if (native_fb.height > SCREEN_MAX_PIXEL_HEIGHT) {
+                native_fb.base += (native_fb.height - SCREEN_MAX_PIXEL_HEIGHT) / 2 * lfb_stride;
+                native_fb.height = SCREEN_MAX_PIXEL_HEIGHT;
+            }
         }
 
         // Blank the whole framebuffer.
@@ -485,6 +494,18 @@ void screen_init(void)
     }
 }
 
+bool screen_hold(screen_fb_t *fb)
+{
+    if (native_fb.base == 0 || screen_held) {
+        return false;
+    }
+    *fb = native_fb;
+    held_put_char = put_char;
+    put_char = hold_put_char;
+    screen_held = true;
+    return true;
+}
+
 void screen_blank(void)
 {
     if (screen_held) return;
@@ -507,6 +528,13 @@ void screen_release(void)
     screen_held = false;
     put_char = held_put_char;
 
+    uint32_t *line = (uint32_t *)native_fb.base;
+    for (int y = 0; y < native_fb.height; y++) {
+        for (int x = 0; x < native_fb.width; x++) {
+            line[x] = 0;
+        }
+        line += native_fb.stride;
+    }
     // Invert the shadow copy so that put_char() can't skip any cell.
     for (int row = 0; row < SCREEN_HEIGHT; row++) {
         for (int col = 0; col < SCREEN_WIDTH; col++) {

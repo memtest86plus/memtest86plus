@@ -11,6 +11,7 @@
  * Copyright (C) 2020-2024 Martin Whitaker.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "font.h"
@@ -85,13 +86,20 @@ extern vga_buffer_t shadow_buffer;
 void screen_init(void);
 
 /**
+ * If in native graphics mode, fills in *fb and diverts text output to the
+ * shadow buffer until screen_release(), to free the framebuffer for drawing.
+ */
+bool screen_hold(screen_fb_t *fb);
+
+/**
  * Blanks the display and diverts text output to the shadow buffer until
  * screen_release(). Available in every display mode.
  */
 void screen_blank(void);
 
 /**
- * Ends a screen_blank(): repaints the text display.
+ * Ends a screen_hold() or screen_blank(): clears the framebuffer and repaints
+ * the text display.
  */
 void screen_release(void);
 

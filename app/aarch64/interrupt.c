@@ -15,6 +15,7 @@
 #include "smp.h"
 
 #include "display.h"
+#include "splash.h"
 
 #include "interrupt.h"
 
@@ -94,6 +95,7 @@ void interrupt(struct trap_regs *trap_regs)
     spin_trylock(error_mutex);
     spin_trylock(ui_mutex);
 
+    splash_end();
     screen_release();
 
     clear_message_area();
