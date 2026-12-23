@@ -221,7 +221,7 @@ recognised:
   * screen.lhs-up (graphics mode only)
     * rotates the display anti-clockwise by 90 degrees
   * nosplash (EFI framebuffer only)
-    * disables the native screen resolution
+    * disables the splash screen and native screen resolution
   * efidebug
     * displays information about the EFI framebuffer
   * usbdebug
