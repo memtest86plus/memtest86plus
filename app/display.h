@@ -207,7 +207,7 @@ typedef struct {
 
 #define display_pass_bar(length) \
     while (length > pass_bar_length) {                      \
-        printc(ROW_PASS, COL_TEST + pass_bar_length, '#');  \
+        printc(ROW_PASS, COL_TEST + pass_bar_length, 0xfe); \
         pass_bar_length++;                                  \
     }
 
@@ -216,7 +216,7 @@ typedef struct {
 
 #define display_test_bar(length) \
     while (length > test_bar_length) {                      \
-        printc(ROW_TEST, COL_TEST + test_bar_length, '#');  \
+        printc(ROW_TEST, COL_TEST + test_bar_length, 0xfe); \
         test_bar_length++;                                  \
     }
 
