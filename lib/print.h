@@ -15,6 +15,16 @@
 #include <stdint.h>
 
 /**
+ * Marks a variadic function that takes no floating point arguments: it does
+ * not save XMM0-7 / V0-7 on entry, 128 bytes less on the small AP stacks.
+ */
+#if defined(__x86_64__) || defined(__aarch64__)
+#define VARARGS_NO_FP   __attribute__((target("general-regs-only")))
+#else
+#define VARARGS_NO_FP
+#endif
+
+/**
  * Prints a single character on screen at location (row,col) and returns col+1.
  */
 int printc(int row, int col, char c);
