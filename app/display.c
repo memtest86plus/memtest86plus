@@ -55,6 +55,28 @@ static const char spin_state[NUM_SPIN_STATES] = { '|', '/', '-', '\\' };
 
 static const char cpu_mode_str[3][4] = { "PAR", "SEQ", "RR " };
 
+// Indexed by dark_mode.
+static const screen_palette_t palettes[2] = {
+    {
+        .background        = BLUE,
+        .foreground        = WHITE,
+        .title_background  = WHITE,
+        .title_foreground  = BLACK,
+        .footer_background = WHITE,
+        .footer_foreground = BLUE,
+        .popup_background  = BLACK
+    },
+    {
+        .background        = BLACK,
+        .foreground        = WHITE,
+        .title_background  = WHITE,
+        .title_foreground  = BLACK,
+        .footer_background = WHITE,
+        .footer_foreground = BLACK,
+        .popup_background  = WHITE
+    }
+};
+
 //------------------------------------------------------------------------------
 // Private Variables
 //------------------------------------------------------------------------------
@@ -98,36 +120,11 @@ int max_cpu_temp = TEMP_INVALID;
 
 display_mode_t display_mode = DISPLAY_MODE_NA;
 
-screen_palette_t palette = {BLUE, WHITE, WHITE, BLACK, WHITE, BLUE, BLACK};
+screen_palette_t palette;   // set by display_init()
 
 //------------------------------------------------------------------------------
 // Private Functions
 //------------------------------------------------------------------------------
-
-static void set_screen_palette(screen_palette_t *mt_palette)
-{
-    if (dark_mode) {
-        *mt_palette = (screen_palette_t){
-            .background        = BLACK,
-            .foreground        = WHITE,
-            .title_background  = WHITE,
-            .title_foreground  = BLACK,
-            .footer_background = WHITE,
-            .footer_foreground = BLACK,
-            .popup_background  = WHITE
-        };
-    } else {
-        *mt_palette = (screen_palette_t){
-            .background        = BLUE,
-            .foreground        = WHITE,
-            .title_background  = WHITE,
-            .title_foreground  = BLACK,
-            .footer_background = WHITE,
-            .footer_foreground = BLUE,
-            .popup_background  = BLACK
-        };
-    }
-}
 
 //------------------------------------------------------------------------------
 // Public Functions
@@ -137,7 +134,7 @@ void display_init(void)
 {
     cursor_off();
 
-    set_screen_palette(&palette);
+    palette = palettes[dark_mode];
     set_background_colour(palette.background);
 
     clear_screen();
