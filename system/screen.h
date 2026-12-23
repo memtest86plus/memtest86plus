@@ -42,6 +42,19 @@ typedef union {
 typedef vga_char_t vga_buffer_t[SCREEN_HEIGHT][SCREEN_WIDTH];
 
 /**
+ * Description of a native-mode 32bpp framebuffer, for direct graphics drawing.
+ */
+typedef struct {
+    uintptr_t   base;
+    int         width;
+    int         height;
+    int         stride;         // in pixels
+    uint8_t     red_pos;
+    uint8_t     green_pos;
+    uint8_t     blue_pos;
+} screen_fb_t;
+
+/**
  * Colours that can be used for the foreground or background.
  */
 typedef enum {
