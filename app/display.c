@@ -101,7 +101,7 @@ static uint64_t next_spin_time = 0; // TSC time stamp
 static int prev_sec = -1;               // previous second
 static bool timed_update_done = false;  // update cycle status
 
-bool big_status_displayed = false;
+static bool big_status_displayed = false;
 static uint16_t popup_status_save_buffer[POP_STAT_W * POP_STAT_H];
 
 // The context owning the once-per-second UI (see ui_owner_is()).
@@ -123,6 +123,8 @@ uint64_t run_start_time = 0; // TSC time stamp
 int max_cpu_temp = TEMP_INVALID;
 
 display_mode_t display_mode = DISPLAY_MODE_NA;
+
+bool fail_banner_dismissed = false;
 
 screen_palette_t palette;   // set by display_init()
 
@@ -389,6 +391,7 @@ void display_start_run(void)
 
     display_pass_count(0);
     error_count = 0;
+    fail_banner_dismissed = false;
     display_error_count();
     if (clks_per_msec > 0) {
         // If we've measured the CPU speed, we know the TSC is available.
@@ -638,7 +641,7 @@ static void handle_input(void)
         return;
     } else if (big_status_displayed) {
         restore_big_status();
-        enable_big_status = false;
+        fail_banner_dismissed = (error_count > 0);
         return;
     }
 
@@ -760,15 +763,6 @@ static void ui_temperature_and_tty(int act_sec)
     }
 }
 
-// The FAIL banner; caller holds ui_mutex.
-static void ui_error_banner(void)
-{
-    // Display FAIL banner if (new) errors detected
-    if (err_banner_redraw && !big_status_displayed && error_count > 1) {
-        display_big_status(false);
-    }
-}
-
 // Canary and ECC checks: they may take error_mutex (order error -> ui), so not under ui_mutex.
 static void ui_errors_and_hw(void)
 {
@@ -798,7 +792,6 @@ void update_timed_ui(void)
         ui_spinner_and_runtime(act_sec);
         if (once_per_second) {
             ui_temperature_and_tty(act_sec);
-            ui_error_banner();
         }
         spin_unlock(ui_mutex);
     }

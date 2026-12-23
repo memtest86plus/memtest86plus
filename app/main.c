@@ -1136,6 +1136,10 @@ void main(void)
             ticks_per_pass[pass_num] += ticks_per_test[pass_num][test_num];
         } else if (test_list[test_num].enabled) {
             serial_log_event(SLOG_TEST_END);
+            // A new error removes the banner to print its line: put it back.
+            if (error_count > 0 && !fail_banner_dismissed) {
+                display_big_status(false);
+            }
         }
 
         start_test = true;

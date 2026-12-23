@@ -428,11 +428,6 @@ void error_update(void)
             set_foreground_colour(BOLD + RED);
             display_status("Failed!");
             set_foreground_colour(WHITE);
-
-            // Display FAIL banner on first uncorrectable error
-            if (error_count == 1) {
-                display_big_status(false);
-            }
         }
 
         if (enable_tty) {
