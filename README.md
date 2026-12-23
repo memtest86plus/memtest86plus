@@ -77,6 +77,15 @@ an intermediate bootloader using the Linux 16-bit boot protocol. The image
 can be also booted by an intermediate bootloader using the Linux 32-bit or
 32-bit EFI handover boot protocols.
 
+### To build a x86 32-bit image for 386 and 486 machines
+
+Change directory into the `build/i386` directory and type `make`. The result
+is a `mt86plus` binary image file which only uses 386 instructions and does
+not need an FPU. Type `make floppy.img` to build a floppy image or `make dos`
+to build a `mt86plus.exe` file which can be started from MS-DOS in real mode.
+The `lite`, `lite-floppy` and `lite-dos` targets build a smaller variant
+without USB, SPD, ACPI and UEFI boot support.
+
 ### To build a x86-64 64-bit image
 
 Change directory into the `build/x86_64` directory and type `make`. The result

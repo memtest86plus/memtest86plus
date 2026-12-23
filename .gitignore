@@ -14,11 +14,13 @@ memtest_shared_debug.lds
 
 # Binaries
 mt86plus
+mt86plus_lite
 memtest_shared
 memtest_shared.bin
 *.bin
 *.elf
 *.efi
+*.exe
 *.img
 *.iso
 *.mbr
