@@ -462,9 +462,8 @@ void display_test_addresses_numa(void)
     if (!spin_trylock(ui_mutex)) {
         return;
     }
-    int print_end = printf(ROW_TESTING, COL_TEST, "%i/%i jobs [%kB/%kB]", (uintptr_t)numa_active_jobs(),
-                           (uintptr_t)jobs, tested << 2, num_pages_to_test << 2);
-    clear_screen_region(ROW_TESTING, print_end, ROW_TESTING, COL_TESTING_END);
+    display_test_stage_description("%i/%i jobs [%kB/%kB]", (uintptr_t)numa_active_jobs(), (uintptr_t)jobs,
+                                   tested << 2, num_pages_to_test << 2);
     spin_unlock(ui_mutex);
 }
 
@@ -494,9 +493,7 @@ void display_temperature(void)
             max_cpu_temp = actual_cpu_temp;
         }
 
-        int offset = TEMP_LEN(actual_cpu_temp) + TEMP_LEN(max_cpu_temp) + 1;
-
-        display_cpu_temperature(actual_cpu_temp, max_cpu_temp, offset);
+        display_cpu_temperature(actual_cpu_temp, max_cpu_temp);
     }
 
     if (enable_temp_ram) {
