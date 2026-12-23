@@ -56,8 +56,10 @@ void serial_log_context_end(int wave, int context, int domain, int status);
 void serial_log_tick(void);
 
 /**
- * Emits an error detail line (at most one per test).
+ * Emits an error detail line (at most one per test). dimm is the module name,
+ * or NULL if there is no DIMM decoder.
  */
-void serial_log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual);
+void serial_log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual,
+                      const char *dimm);
 
 #endif // REPORTS_H
