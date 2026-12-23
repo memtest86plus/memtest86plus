@@ -59,6 +59,7 @@
 #define ROW_SCROLL_B    (SCREEN_HEIGHT - 2)
 
 #define ROW_FOOTER      (SCREEN_HEIGHT - 1)
+#define COL_FOOTER_MSG  58
 
 // Origin and size of the pop-up window.
 #define POP_R           3
@@ -271,18 +272,11 @@ typedef struct {
 #define display_notice_with_args(length, ...) \
     printf(ROW_MESSAGE_T + 8, (SCREEN_WIDTH - length) / 2, __VA_ARGS__)
 
-#define clear_footer_message() \
-    { \
-        set_background_colour(palette.foreground); \
-        clear_screen_region(ROW_FOOTER, 56, ROW_FOOTER, SCREEN_WIDTH - 1); \
-        set_background_colour(palette.background);  \
-    }
-
 #define display_footer_message(str) \
     { \
         set_foreground_colour(palette.footer_foreground);  \
-        prints(ROW_FOOTER, 56, str);  \
-        set_foreground_colour(palette.footer_background); \
+        prints(ROW_FOOTER, COL_FOOTER_MSG, str);  \
+        set_foreground_colour(palette.foreground); \
     }
 
 #define trace(my_cpu, ...) \

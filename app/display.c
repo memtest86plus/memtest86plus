@@ -136,6 +136,26 @@ static void display_dmi_mb(const char *vendor, const char *product)
     prints(ROW_DMI, col + 1, product);
 }
 
+// Version, hash and architecture, over any footer message.
+static void display_footer_version(void)
+{
+    set_foreground_colour(palette.footer_foreground);
+    set_background_colour(palette.footer_background);
+    clear_screen_region(ROW_FOOTER, COL_FOOTER_MSG, ROW_FOOTER, SCREEN_WIDTH - 1);
+    prints(ROW_FOOTER, 64, MT_VERSION "." GIT_HASH);
+#if defined (__x86_64__)
+    prints(ROW_FOOTER, 74, ".x64");
+#elif defined (__i386__)
+    prints(ROW_FOOTER, 74, ".x32");
+#elif defined (__loongarch_lp64)
+    prints(ROW_FOOTER, 74, ".la64");
+#elif defined (__aarch64__)
+    prints(ROW_FOOTER, 74, ".arm64");
+#endif
+    set_foreground_colour(palette.foreground);
+    set_background_colour(palette.background);
+}
+
 //------------------------------------------------------------------------------
 // Public Functions
 //------------------------------------------------------------------------------
@@ -194,20 +214,8 @@ void display_init(void)
     set_foreground_colour(palette.footer_foreground);
     set_background_colour(palette.footer_background);
     clear_screen_region(ROW_FOOTER, 0, ROW_FOOTER, SCREEN_WIDTH - 1);
-    prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Configuration  <Space> Scroll Lock");
-    prints(ROW_FOOTER, 64, MT_VERSION "." GIT_HASH);
-#if defined (__x86_64__)
-    prints(ROW_FOOTER, 74, ".x64");
-#elif defined (__i386__)
-    prints(ROW_FOOTER, 74, ".x32");
-#elif defined (__loongarch_lp64)
-    prints(ROW_FOOTER, 74, ".la64");
-#elif defined (__aarch64__)
-    prints(ROW_FOOTER, 74, ".arm64");
-#endif
-
-    set_foreground_colour(palette.foreground);
-    set_background_colour(palette.background);
+    prints(ROW_FOOTER, 0, " <ESC> Exit  <F1> Settings  <Space> Scroll lock");
+    display_footer_version();
 
     if (cpu_model) {
         display_cpu_model(cpu_model);
@@ -633,7 +641,7 @@ static void handle_input(void)
         next_theme();
         break;
       case ' ':
-        set_scroll_lock(!scroll_lock);
+        toggle_scroll_lock();
         break;
       case '\n':
         scroll_wait = false;
@@ -653,7 +661,7 @@ void set_scroll_lock(bool enabled)
 {
     scroll_lock = enabled;
     set_foreground_colour(palette.footer_foreground);
-    prints(ROW_FOOTER, 48, scroll_lock ? "unlock" : "lock  ");
+    prints(ROW_FOOTER, 43, scroll_lock ? "unlock" : "lock  ");
     set_foreground_colour(palette.foreground);
 }
 
@@ -670,8 +678,10 @@ void scroll(void)
         // Only the master CPU may poll the keyboard, so the scroll-lock
         // single-step wait is only available to it (to context 0's master in NUMA).
         if (test_is_primary_context_master(smp_my_cpu_num())) {
-            if (scroll_lock) {
-                display_footer_message("<Enter> Single step     ");
+            // The message takes the place of the version while waiting.
+            bool single_step = scroll_lock;
+            if (single_step) {
+                display_footer_message("<Enter> Single step   ");
             }
             scroll_wait = true;
             do {
@@ -679,7 +689,9 @@ void scroll(void)
             } while (scroll_wait && scroll_lock);
 
             scroll_wait = false;
-            clear_footer_message();
+            if (single_step) {
+                display_footer_version();
+            }
         }
         scroll_screen_region(ROW_SCROLL_T, 0, ROW_SCROLL_B, SCREEN_WIDTH - 1);
     }
