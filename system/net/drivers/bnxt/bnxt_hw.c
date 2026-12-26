@@ -25,7 +25,9 @@ static void bnxt_service_cq ( struct net_device *dev );
 static void bnxt_tx_complete ( struct net_device *dev, u16 hw_idx );
 static void bnxt_adv_cq_index ( struct bnxt *bp, u16 cnt );
 static void bnxt_adv_nq_index ( struct bnxt *bp, u16 cnt );
+#if CONFIG_NET_RX
 static int bnxt_rx_complete ( struct net_device *dev, struct rx_pkt_cmpl *rx );
+#endif
 void bnxt_link_evt ( struct bnxt *bp, struct hwrm_async_event_cmpl *evt );
 
 static struct pci_device_id bnxt_nics[] = {
@@ -573,6 +575,7 @@ void bnxt_rx_process ( struct net_device *dev, struct bnxt *bp,
 		bp->rx.drop_lb );
 }
 
+#if CONFIG_NET_RX
 static int bnxt_rx_complete ( struct net_device *dev,
 			      struct rx_pkt_cmpl *rx_cmp )
 {
@@ -592,6 +595,7 @@ static int bnxt_rx_complete ( struct net_device *dev,
 	} else
 		return NO_MORE_CQ_BD_TO_SERVICE;
 }
+#endif
 
 void bnxt_mm_init_hwrm ( struct bnxt *bp, const char *func )
 {
@@ -610,18 +614,28 @@ void bnxt_mm_init_rings ( struct bnxt *bp, const char *func )
 {
 	DBGP ( "%s\n", __func__ );
 	memset ( bp->tx.bd_virt, 0, TX_RING_BUFFER_SIZE );
+#if CONFIG_NET_RX
 	memset ( bp->rx.bd_virt, 0, RX_RING_BUFFER_SIZE );
+#endif
 	memset ( bp->cq.bd_virt, 0, CQ_RING_BUFFER_SIZE );
+#if CONFIG_NET_RX
 	memset ( bp->nq.bd_virt, 0, NQ_RING_BUFFER_SIZE );
+#endif
 
 	bp->link_status = STATUS_LINK_DOWN;
 	bp->wait_link_timeout = LINK_DEFAULT_TIMEOUT;
 	bp->mtu = MAX_ETHERNET_PACKET_BUFFER_SIZE;
-	bp->nq.ring_cnt 	  = MAX_NQ_DESC_CNT;
 	bp->cq.ring_cnt 	  = MAX_CQ_DESC_CNT;
 	bp->tx.ring_cnt 	  = MAX_TX_DESC_CNT;
+#if CONFIG_NET_RX
+	bp->nq.ring_cnt 	  = MAX_NQ_DESC_CNT;
 	bp->rx.ring_cnt 	  = MAX_RX_DESC_CNT;
 	bp->rx.buf_cnt  	  = NUM_RX_BUFFERS;
+#else
+	bp->nq.ring_cnt 	  = 0;
+	bp->rx.ring_cnt 	  = 0;
+	bp->rx.buf_cnt  	  = 0;
+#endif
 	DBGC2 ( bp, "BNXT %p %s: tx %p rx %p cq %p nq %p\n",
 		bp, func, bp->tx.bd_virt, bp->rx.bd_virt, bp->cq.bd_virt,
 		bp->nq.bd_virt );
@@ -632,8 +646,10 @@ void bnxt_mm_nic ( struct bnxt *bp )
 	DBGP ( "%s\n", __func__ );
 	memset ( bp->cq.bd_virt, 0, CQ_RING_BUFFER_SIZE );
 	memset ( bp->tx.bd_virt, 0, TX_RING_BUFFER_SIZE );
+#if CONFIG_NET_RX
 	memset ( bp->rx.bd_virt, 0, RX_RING_BUFFER_SIZE );
 	memset ( bp->nq.bd_virt, 0, NQ_RING_BUFFER_SIZE );
+#endif
 	bp->nq.cons_id		= 0;
 	bp->nq.completion_bit	= 0x1;
 	bp->nq.epoch		= 0;
@@ -649,11 +665,17 @@ void bnxt_mm_nic ( struct bnxt *bp )
 	bp->rx.epoch		= 0;
 
 	bp->mtu 		= MAX_ETHERNET_PACKET_BUFFER_SIZE;
-	bp->nq.ring_cnt		= MAX_NQ_DESC_CNT;
 	bp->cq.ring_cnt		= MAX_CQ_DESC_CNT;
 	bp->tx.ring_cnt		= MAX_TX_DESC_CNT;
+#if CONFIG_NET_RX
+	bp->nq.ring_cnt		= MAX_NQ_DESC_CNT;
 	bp->rx.ring_cnt		= MAX_RX_DESC_CNT;
 	bp->rx.buf_cnt		= NUM_RX_BUFFERS;
+#else
+	bp->nq.ring_cnt		= 0;
+	bp->rx.ring_cnt		= 0;
+	bp->rx.buf_cnt		= 0;
+#endif
 }
 
 void bnxt_free_rings_mem ( struct bnxt *bp )
@@ -727,14 +749,21 @@ int bnxt_alloc_rings_mem ( struct bnxt *bp )
 	DBGP ( "%s\n", __func__ );
 	bp->tx.bd_virt = dma_alloc ( bp->dma, &bp->tx_mapping,
 				     TX_RING_BUFFER_SIZE, DMA_ALIGN_4K );
+#if CONFIG_NET_RX
 	bp->rx.bd_virt = dma_alloc ( bp->dma, &bp->rx_mapping,
 				     RX_RING_BUFFER_SIZE, DMA_ALIGN_4K );
+#endif
 	bp->cq.bd_virt = dma_alloc ( bp->dma, &bp->cq_mapping,
 				     CQ_RING_BUFFER_SIZE, BNXT_DMA_ALIGNMENT );
+#if CONFIG_NET_RX
 	bp->nq.bd_virt = dma_alloc ( bp->dma, &bp->nq_mapping,
 				     NQ_RING_BUFFER_SIZE, BNXT_DMA_ALIGNMENT );
-	if ( bp->tx.bd_virt && bp->rx.bd_virt &&
-	     bp->nq.bd_virt && bp->cq.bd_virt) {
+#endif
+	if ( bp->tx.bd_virt &&
+#if CONFIG_NET_RX
+	     bp->rx.bd_virt && bp->nq.bd_virt &&
+#endif
+	     bp->cq.bd_virt ) {
 		bnxt_mm_init_rings ( bp, __func__ );
 		return STATUS_SUCCESS;
 	}
@@ -969,8 +998,13 @@ static u32 bnxt_set_ring_info ( struct bnxt *bp )
 	DBGP ( "%s\n", __func__ );
 	bp->num_cmpl_rings   = DEFAULT_NUMBER_OF_CMPL_RINGS;
 	bp->num_tx_rings	 = DEFAULT_NUMBER_OF_TX_RINGS;
+#if CONFIG_NET_RX
 	bp->num_rx_rings	 = DEFAULT_NUMBER_OF_RX_RINGS;
 	bp->num_hw_ring_grps = DEFAULT_NUMBER_OF_RING_GRPS;
+#else
+	bp->num_rx_rings	 = 0;
+	bp->num_hw_ring_grps = 0;
+#endif
 	bp->num_stat_ctxs    = DEFAULT_NUMBER_OF_STAT_CTXS;
 
 	if ( bp->min_cp_rings <= DEFAULT_NUMBER_OF_CMPL_RINGS )
@@ -979,20 +1013,24 @@ static u32 bnxt_set_ring_info ( struct bnxt *bp )
 	if ( bp->min_tx_rings <= DEFAULT_NUMBER_OF_TX_RINGS )
 		bp->num_tx_rings = bp->min_tx_rings;
 
+#if CONFIG_NET_RX
 	if ( bp->min_rx_rings <= DEFAULT_NUMBER_OF_RX_RINGS )
 		bp->num_rx_rings = bp->min_rx_rings;
 
 	if ( bp->min_hw_ring_grps <= DEFAULT_NUMBER_OF_RING_GRPS )
 		bp->num_hw_ring_grps = bp->min_hw_ring_grps;
+#endif
 
 	if ( bp->min_stat_ctxs <= DEFAULT_NUMBER_OF_STAT_CTXS )
 		bp->num_stat_ctxs = bp->min_stat_ctxs;
 
 	enables = ( FUNC_CFG_REQ_ENABLES_NUM_CMPL_RINGS |
 		    FUNC_CFG_REQ_ENABLES_NUM_TX_RINGS |
-		    FUNC_CFG_REQ_ENABLES_NUM_RX_RINGS |
-		    FUNC_CFG_REQ_ENABLES_NUM_STAT_CTXS |
-		    FUNC_CFG_REQ_ENABLES_NUM_HW_RING_GRPS );
+		    FUNC_CFG_REQ_ENABLES_NUM_STAT_CTXS );
+#if CONFIG_NET_RX
+	enables |= ( FUNC_CFG_REQ_ENABLES_NUM_RX_RINGS |
+		     FUNC_CFG_REQ_ENABLES_NUM_HW_RING_GRPS );
+#endif
 	return enables;
 }
 
@@ -1349,6 +1387,7 @@ static int bnxt_hwrm_set_async_event ( struct bnxt *bp )
 	return rc;
 }
 
+#if CONFIG_NET_RX
 static int bnxt_hwrm_cfa_l2_filter_alloc ( struct bnxt *bp )
 {
 	u16 cmd_len = ( u16 )sizeof ( struct hwrm_cfa_l2_filter_alloc_input );
@@ -1452,6 +1491,7 @@ static int bnxt_hwrm_set_rx_mask ( struct bnxt *bp, u32 rx_mask )
 
 	return wait_resp ( bp, bp->hwrm_cmd_timeout, cmd_len, __func__ );
 }
+#endif
 
 static int bnxt_hwrm_port_phy_qcfg ( struct bnxt *bp, u16 idx )
 {
@@ -1932,6 +1972,7 @@ static int bnxt_hwrm_stat_ctx_free ( struct bnxt *bp )
 	return STATUS_SUCCESS;
 }
 
+#if CONFIG_NET_RX
 static int bnxt_hwrm_ring_free_grp ( struct bnxt *bp )
 {
 	u16 cmd_len = ( u16 ) sizeof ( struct hwrm_ring_grp_free_input );
@@ -1987,6 +2028,7 @@ static int bnxt_hwrm_ring_alloc_grp ( struct bnxt *bp )
 	bp->ring_grp_id = ( u16 ) resp->ring_group_id;
 	return STATUS_SUCCESS;
 }
+#endif
 
 int bnxt_hwrm_ring_free ( struct bnxt *bp, u16 ring_id, u8 ring_type )
 {
@@ -2092,11 +2134,13 @@ static int bnxt_hwrm_ring_alloc_tx ( struct bnxt *bp )
 	return bnxt_hwrm_ring_alloc ( bp, RING_ALLOC_REQ_RING_TYPE_TX );
 }
 
+#if CONFIG_NET_RX
 static int bnxt_hwrm_ring_alloc_rx ( struct bnxt *bp )
 {
 	DBGP ( "%s\n", __func__ );
 	return bnxt_hwrm_ring_alloc ( bp, RING_ALLOC_REQ_RING_TYPE_RX );
 }
+#endif
 
 static int bnxt_hwrm_ring_free_cq ( struct bnxt *bp )
 {
@@ -2128,6 +2172,7 @@ static int bnxt_hwrm_ring_free_tx ( struct bnxt *bp )
 	return ret;
 }
 
+#if CONFIG_NET_RX
 static int bnxt_hwrm_ring_free_rx ( struct bnxt *bp )
 {
 	int ret = STATUS_SUCCESS;
@@ -2248,6 +2293,7 @@ static int bnxt_reset_rx_mask ( struct bnxt *bp )
 {
 	return bnxt_hwrm_set_rx_mask ( bp, 0 );
 }
+#endif
 
 static int bnxt_get_link_state ( struct bnxt *bp )
 {
@@ -2276,6 +2322,7 @@ hwrm_func_t bring_down_chip[] = {
 };
 
 hwrm_func_t bring_down_nic[] = {
+#if CONFIG_NET_RX
 	bnxt_hwrm_cfa_l2_filter_free,	/* HWRM_CFA_L2_FILTER_FREE	*/
 	bnxt_reset_rx_mask,
 	bnxt_hwrm_vnic_cfg,		/* HWRM_VNIC_CFG		*/
@@ -2283,10 +2330,13 @@ hwrm_func_t bring_down_nic[] = {
 	bnxt_hwrm_vnic_free,		/* HWRM_VNIC_FREE		*/
 	bnxt_hwrm_ring_free_grp,	/* HWRM_RING_GRP_FREE		*/
 	bnxt_hwrm_ring_free_rx,		/* HWRM_RING_FREE - RX Ring	*/
+#endif
 	bnxt_hwrm_ring_free_tx,		/* HWRM_RING_FREE - TX Ring	*/
 	bnxt_hwrm_stat_ctx_free,	/* HWRM_STAT_CTX_FREE		*/
 	bnxt_hwrm_ring_free_cq,		/* HWRM_RING_FREE - CQ Ring	*/
+#if CONFIG_NET_RX
 	bnxt_hwrm_ring_free_nq,		/* HWRM_RING_FREE - NQ Ring	*/
+#endif
 	bnxt_hwrm_func_drv_unrgtr,	/* HWRM_FUNC_DRV_UNRGTR		*/
 	NULL,
 };
@@ -2311,18 +2361,26 @@ hwrm_func_t bring_up_chip[] = {
 hwrm_func_t bring_up_nic[] = {
 	bnxt_hwrm_stat_ctx_alloc,	/* HWRM_STAT_CTX_ALLOC		*/
 	bnxt_hwrm_queue_qportcfg,	/* HWRM_QUEUE_QPORTCFG		*/
+#if CONFIG_NET_RX
 	bnxt_hwrm_ring_alloc_nq,	/* HWRM_RING_ALLOC - NQ Ring	*/
+#endif
 	bnxt_hwrm_ring_alloc_cq,	/* HWRM_RING_ALLOC - CQ Ring	*/
 	bnxt_hwrm_ring_alloc_tx,	/* HWRM_RING_ALLOC - TX Ring	*/
+#if CONFIG_NET_RX
 	bnxt_hwrm_ring_alloc_rx,	/* HWRM_RING_ALLOC - RX Ring	*/
 	bnxt_hwrm_ring_alloc_grp,	/* HWRM_RING_GRP_ALLOC - Group	*/
 	bnxt_hwrm_vnic_alloc,		/* HWRM_VNIC_ALLOC		*/
 	bnxt_post_rx_buffers,		/* Post RX buffers		*/
+#endif
 	bnxt_hwrm_set_async_event,	/* ENABLES_ASYNC_EVENT_CR	*/
+#if CONFIG_NET_RX
 	bnxt_hwrm_vnic_cfg,		/* HWRM_VNIC_CFG		*/
 	bnxt_hwrm_cfa_l2_filter_alloc,	/* HWRM_CFA_L2_FILTER_ALLOC	*/
+#endif
 	bnxt_get_phy_link,		/* HWRM_PORT_PHY_QCFG - PhyLink */
+#if CONFIG_NET_RX
 	bnxt_set_rx_mask,		/* HWRM_CFA_L2_SET_RX_MASK	*/
+#endif
 	NULL,
 };
 
@@ -2361,6 +2419,14 @@ static int bnxt_open ( struct net_device *dev )
 	struct bnxt *bp = dev->priv;
 
 	DBGP ( "%s\n", __func__ );
+
+#if !CONFIG_NET_RX
+	/* memtest86+ adaptation: only BCM57416 uses the TX-only sequence. */
+	if ( bp->chip_num != CHIP_NUM_57416 ) {
+		DBGP ( "- %s (  ): TX-only path requires BCM57416\n", __func__ );
+		return -ENODEV;
+	}
+#endif
 
 	/* Allocate and Initialise device specific parameters */
 	if ( bnxt_alloc_rings_mem ( bp ) != 0 ) {
@@ -2803,8 +2869,14 @@ static void bnxt_service_cq ( struct net_device *dev )
 			break;
 		case CMPL_BASE_TYPE_RX_L2:
 		case CMPL_BASE_TYPE_RX_L2_V3:
+#if CONFIG_NET_RX
 			done = bnxt_rx_complete ( dev,
 				( struct rx_pkt_cmpl * ) cmp );
+#else
+			/* memtest86+ adaptation: no RX ring means no valid
+			 * receive completion has a buffer to release. */
+			bnxt_adv_cq_index ( bp, 2 );
+#endif
 			break;
 		case CMPL_BASE_TYPE_HWRM_ASYNC_EVENT:
 			evt = ( struct hwrm_async_event_cmpl * ) cmp;

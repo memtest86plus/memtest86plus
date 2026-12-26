@@ -1125,6 +1125,8 @@ struct bnxt {
 	FUNC_VF_CFG_REQ_ENABLES_ASYNC_EVENT_CR | \
 	FUNC_VF_CFG_REQ_ENABLES_DFLT_MAC_ADDR)
 
+/* memtest86+ adaptation: BCM57416 is the only receive-less HWRM path. */
+#define CHIP_NUM_57416       0x16d8
 #define CHIP_NUM_57508       0x1750
 #define CHIP_NUM_57504       0x1751
 #define CHIP_NUM_57502       0x1752

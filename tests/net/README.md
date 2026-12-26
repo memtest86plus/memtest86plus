@@ -19,7 +19,9 @@ fixtures model register and ring behavior; Intel also checks legacy and 82576
 advanced descriptors plus MDIC autonegotiation, while Realtek checks
 RTL8125/RTL8126/RTL8127 matching, BAR sizing, RTL8127 bring-up and diagnostics.
 The tg3, skge, sky2 and bnxt fixtures keep match, budget and failure-path
-coverage, and all four also check their driver diagnostic snapshots; Marvell
+coverage, and all four also check their driver diagnostic snapshots; the bnxt
+fixture also runs with `NET_RX=0` to check the BCM57416-only match restriction
+and reduced RX-less arena. Marvell
 additionally checks AQC107/AQC113 diagnostics without emulating a full device.
 Normal hosted assertions are used. The MTLOG version fixture is generated from
 `app/version.h`, so no architecture-generated header is required. Diagnostic

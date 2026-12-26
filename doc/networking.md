@@ -25,12 +25,16 @@ configured MAC and broadcast frames, so foreign unicast/multicast traffic stays
 out of the DMA rings and the stack. A target with a static next-hop MAC uses the
 same receive-less path at runtime: even in an `NET_RX=1` build, its RX rings
 and buffers are not allocated, its receiver stays disabled and its incoming
-frames are discarded, while the remaining targets keep receiving. bnxt cannot
-skip its firmware-driven RX bring-up; frames delivered to a static-target bnxt
-are discarded instead. bnxt is not available with `NET_RX=0`: its
-firmware-driven RX bring-up cannot yet be skipped, so selecting bnxt in an
-RX-less build is rejected at configuration time. Use `NET_RX=1` when ARP or a
-bnxt controller must be supported.
+frames are discarded, while the remaining targets keep receiving. In a
+`NET_RX=1` build, bnxt cannot skip its firmware-driven RX bring-up; frames
+delivered to a static-target bnxt are discarded instead. In `NET_RX=0`
+builds, bnxt is limited to BCM57416 (`14e4:16d8`), which uses a TX-only HWRM
+sequence without RX ring, VNIC, L2-filter or RX-buffer setup. Other bnxt
+models remain `NET_RX=1` only and are not matched in an RX-less build. Use
+`NET_RX=1` when ARP is required or for other bnxt controllers. Hosted tests
+cover the RX-less match restriction and arena sizing. Build `5fb69441` completed
+a full native first pass with zero errors using the BCM57416 TX-only path on an
+HP ProLiant DL380 Gen9; the supplied log excerpt continues into pass 1.
 
 In a seven-driver x86_64 build (intel, intelx, realtek, marvell, skge, sky2,
 tg3), enabling RX raises `.text` from 238,112 to 245,173 bytes. The hosted
@@ -946,3 +950,15 @@ early loss while its slow link comes up; the other three selected interfaces
 held `txerr=0` and `lost=0` throughout. Pass 0 ended at
 `ts=1873.0 ev=pass_end pass=0 errors=0 status=pass`, followed by
 `ts=1873.0 ev=done passes=1 status=pass`.
+
+Build `5fb69441` (`9.30.5fb6944`, RTC 2026-12-26 23:46:15) completed a full
+native first pass with zero errors on an HP ProLiant DL380 Gen9 (Intel Xeon
+E5-2667 v4, 130944 MiB RAM, DDR4-2397 CAS 17-17-17-39) using the BCM57416
+TX-only `NET_RX=0` path. It selected Broadcom BCM5719 (`14e4:1657` revision 01
+at `02:00.0`, tg3) and BCM57416 (`14e4:16d8` revision 01 at `04:00.0`, bnxt).
+Both reported `selected=1 state=2 link=1` at 3.0 s and `nbr=1 arp=0 arpmiss=0`
+with `txerr=0`, `rxdrop=0`, `rxother=0`, `linkdrop=0` and `lost=0` throughout
+pass 0. The BCM57416 diagnostic snapshot reported `chip_num=16d8`, and pass 0
+ended with zero errors at
+`ts=2662.1 ev=pass_end pass=0 errors=0 status=pass`. The supplied log continues
+through pass 1 test 3 at `ts=3064.5` without `ev=done`.

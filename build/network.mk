@@ -25,13 +25,6 @@ endif
 ifneq ($(filter-out $(NET_DRIVERS),$(NET_DRIVERS_DIAGS)),)
   $(error NET_DRIVERS_DIAGS must be a subset of NET_DRIVERS: $(filter-out $(NET_DRIVERS),$(NET_DRIVERS_DIAGS)))
 endif
-ifeq ($(NETWORK),1)
-  ifeq ($(NET_RX),0)
-    ifneq ($(filter bnxt,$(NET_DRIVERS) $(NET_DRIVERS_DIAGS)),)
-      $(error bnxt requires NET_RX=1)
-    endif
-  endif
-endif
 NET_OBJS :=
 IPXE_COMPAT_OBJS :=
 ifeq ($(NETWORK),1)

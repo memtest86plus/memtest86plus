@@ -166,6 +166,12 @@ internal, and the build links only the memtest object plus the shared
   classified as P7 like BCM957608. The HSI header is the upstream header;
   upstream's built-in `DBGC()`/`DBGC2()` debug calls are compiled out by the
   compatibility layer, and the removed custom debug header is not imported.
+  Memtest86+ also adds a `NET_RX=0` BCM57416-only TX-only HWRM sequence: it
+  reserves only completion/TX/stat resources and omits RX ring, ring-group,
+  VNIC, L2-filter and RX-buffer setup. All other bnxt IDs remain restricted
+  to `NET_RX=1` full RX bring-up. Build `5fb69441` completed a full native first
+  pass with zero errors using this TX-only path on a BCM57416 in an HP ProLiant
+  DL380 Gen9.
   Not imported: statistics contexts, NVM variable
   query, VLAN/checksum/RSS/TSO offloads, multiple queue/RSS configurations and
   firmware download. SR-IOV Virtual Functions are deliberately unsupported:
@@ -439,3 +445,15 @@ ended with `ts=1873.0 ev=pass_end pass=0 errors=0 status=pass` followed by
 
 The following is intentionally not imported: `bnx2` (requires the proprietary
 `bnx2_fw.h` firmware blob).
+
+Build `5fb69441` (`9.30.5fb6944`, RTC 2026-12-26 23:46:15) completed a full
+native first pass with zero errors on an HP ProLiant DL380 Gen9 (Intel Xeon
+E5-2667 v4, 130944 MiB RAM, DDR4-2397 CAS 17-17-17-39) using the BCM57416
+TX-only `NET_RX=0` path. It selected BCM5719 (`14e4:1657` revision 01 at
+`02:00.0`, tg3) and BCM57416 (`14e4:16d8` revision 01 at `04:00.0`, bnxt).
+Both reported `selected=1 state=2 link=1` at 3.0 s and `nbr=1 arp=0 arpmiss=0`
+with `txerr=0`, `rxdrop=0`, `rxother=0`, `linkdrop=0` and `lost=0` throughout
+pass 0. The BCM57416 diagnostic snapshot reported `chip_num=16d8`, and pass 0
+ended with zero errors at
+`ts=2662.1 ev=pass_end pass=0 errors=0 status=pass`. The supplied log continues
+through pass 1 test 3 at `ts=3064.5` without `ev=done`.

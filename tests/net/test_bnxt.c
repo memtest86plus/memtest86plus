@@ -18,6 +18,12 @@ static uint8_t regs[0x20000];
 static uint8_t storage[192 * 1024] __attribute__((aligned(4096)));
 static uint16_t pci_command;
 
+#if CONFIG_NET_RX
+#define TEST_BNXT_DEVICE 0x1750
+#else
+#define TEST_BNXT_DEVICE 0x16d8
+#endif
+
 uint64_t net_now(void)
 {
     static uint64_t now;
@@ -132,7 +138,7 @@ static net_interface_t init(void)
         .arena = {.physical = 0x100000, .cpu = (uintptr_t)storage, .size = sizeof storage},
         .resources = {
             .controller = {.id = {.bus = 0, .device = 3, .function = 0},
-                           .vendor = 0x14e4, .device = 0x1750, .driver = NET_DRIVER_BNXT},
+                           .vendor = 0x14e4, .device = TEST_BNXT_DEVICE, .driver = NET_DRIVER_BNXT},
             .command = 0,
             .bars = {{.base = 0xfebc0000, .size = 0x20000, .index = 0}},
             .bar_count = 1}};
@@ -207,9 +213,13 @@ static void test_arena_sizing(void)
     assert(net_arena_take(&arena, RESP_BUFFER_SIZE, RESP_BUFFER_SIZE, &off) != NULL);
     assert(net_arena_take(&arena, DMA_BUFFER_SIZE, DMA_BUFFER_SIZE, &off) != NULL);
     assert(net_arena_take(&arena, TX_RING_BUFFER_SIZE, DMA_ALIGN_4K, &off) != NULL);
+#if CONFIG_NET_RX
     assert(net_arena_take(&arena, RX_RING_BUFFER_SIZE, DMA_ALIGN_4K, &off) != NULL);
+#endif
     assert(net_arena_take(&arena, CQ_RING_BUFFER_SIZE, BNXT_DMA_ALIGNMENT, &off) != NULL);
+#if CONFIG_NET_RX
     assert(net_arena_take(&arena, NQ_RING_BUFFER_SIZE, BNXT_DMA_ALIGNMENT, &off) != NULL);
+#endif
     assert(net_arena_take(&arena,
                           IPXE_COMPAT_IOBUF_COUNT * sizeof(struct io_buffer), 16, &off) != NULL);
     assert(net_arena_take(&arena,
@@ -221,12 +231,21 @@ int main(void)
     assert(TEST_BUDGET_FITS(bnxt_memtest_memory_size(), BNXT_MEMORY_BUDGET));
     test_arena_sizing();
     assert(MAX_ETHERNET_PACKET_BUFFER_SIZE == NET_RX_FRAME_MAX);
+    assert(bnxt_memtest_match(0x14e4, 0x16d8) != NULL);
+#if CONFIG_NET_RX
     assert(bnxt_memtest_match(0x14e4, 0x1750) != NULL);
     assert(bnxt_memtest_match(0x14e4, 0x1761) != NULL);
     assert(bnxt_memtest_match(0x14e4, 0x1762) != NULL);
+#else
+    assert(bnxt_memtest_match(0x14e4, 0x1750) == NULL);
+    assert(bnxt_memtest_match(0x14e4, 0x1761) == NULL);
+    assert(bnxt_memtest_match(0x14e4, 0x1762) == NULL);
+    assert(bnxt_memtest_match(0x14e4, 0x16e3) == NULL);
+#endif
     assert(bnxt_memtest_match(0x14e4, 0x1806) == NULL);
     assert(bnxt_memtest_match(0x14e4, 0xffff) == NULL);
     assert(bnxt_memtest_match(0x8086, 0x1750) == NULL);
+    assert(bnxt_memtest_match(0x8086, 0x16d8) == NULL);
     test_hardening();
 
     net_interface_t n = init();

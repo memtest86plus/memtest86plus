@@ -159,7 +159,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
       - name: Build the default receive-less image
         run: |
-          make -C build/${{ matrix.arch }} -j2 NETWORK=1 NET_DRIVERS="intel realtek skge sky2 tg3 intelx marvell"
+          make -C build/${{ matrix.arch }} -j2 NETWORK=1 NET_DRIVERS="intel realtek skge sky2 tg3 bnxt intelx marvell"
           grep -q '#define CONFIG_NET_RX 0' build/${{ matrix.arch }}/network_config.h
           python3 tests/net/footprint.py build/${{ matrix.arch }}/memtest_shared --image build/${{ matrix.arch }}/mt86plus --reservations > footprint-rxless.json
       - uses: actions/upload-artifact@v4

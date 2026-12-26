@@ -132,8 +132,6 @@ def reservations(cc, rx=0):
         sizes = {}
         budgets = {}
         for name, (base, budget_name) in probes.items():
-            if rx == 0 and name == 'bnxt':
-                continue
             source = temp / f'{name}.c'
             source.write_text(
                 '#include <stdio.h>\n'

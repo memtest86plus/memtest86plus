@@ -7,10 +7,6 @@
 #include <ipxe/pci.h>
 #include <string.h>
 
-#if !CONFIG_NET_RX
-#error "bnxt requires NET_RX=1"
-#endif
-
 typedef netdrv_memtest_state_t bnxt_memtest_state_t;
 
 static void bnxt_diag(net_interface_t *interface, struct bnxt *bp);
@@ -18,10 +14,11 @@ static void bnxt_diag(net_interface_t *interface, struct bnxt *bp);
 /*
  * Every DMA region is aligned independently, so the arena must also cover
  * the padding before each one.  Worst case is (alignment - 1) per
- * allocation: three 4K-aligned regions (TX ring, RX ring and the compat
- * iobuf data block), two 256-aligned rings (CQ, NQ), three 1K-aligned
- * HWRM buffers and five 16-aligned objects (interface, log queue, driver
- * state, net_device and the iobuf array), plus the trailing guard.
+ * allocation: in RX builds three 4K-aligned regions (TX, RX and the compat
+ * iobuf data block) and two 256-aligned rings (CQ, NQ); in RX-less builds
+ * only the TX data block and CQ ring.  Three 1K-aligned HWRM buffers and
+ * five 16-aligned objects (interface, log queue, driver state, net_device
+ * and the iobuf array) also contribute, plus the trailing guard.
  *
  * The previous fixed 8 KiB slack came up 16 bytes short for a log target,
  * which made compat_pool_init() fail.  bnxt_post_rx_buffers() then posted
@@ -35,7 +32,10 @@ size_t bnxt_memtest_memory_size(void)
     size_t bytes = sizeof(netdrv_memtest_state_t);
     bytes += sizeof(struct net_device) + sizeof(struct bnxt);
     bytes += IPXE_COMPAT_IOBUF_COUNT * (sizeof(struct io_buffer) + IPXE_COMPAT_IOBUF_SIZE);
-    bytes += TX_RING_BUFFER_SIZE + RX_RING_BUFFER_SIZE + CQ_RING_BUFFER_SIZE + NQ_RING_BUFFER_SIZE;
+    bytes += TX_RING_BUFFER_SIZE + CQ_RING_BUFFER_SIZE;
+#if CONFIG_NET_RX
+    bytes += RX_RING_BUFFER_SIZE + NQ_RING_BUFFER_SIZE;
+#endif
     bytes += REQ_BUFFER_SIZE + RESP_BUFFER_SIZE + DMA_BUFFER_SIZE;
     bytes += BNXT_ARENA_ALIGN_SLACK;
     return bytes;
@@ -44,6 +44,13 @@ size_t bnxt_memtest_memory_size(void)
 const struct pci_device_id *bnxt_memtest_match(uint16_t vendor, uint16_t device)
 {
     const struct pci_device_id *id = bnxt_hw_id(vendor, device);
+#if !CONFIG_NET_RX
+    /* memtest86+ adaptation: RX-less firmware setup is validated only on
+     * BCM57416 (14e4:16d8).  All other bnxt models remain NET_RX=1 only. */
+    if (vendor != 0x14e4 || device != 0x16d8) {
+        return NULL;
+    }
+#endif
 #if BNXT_VF_SUPPORT
     return id;
 #else

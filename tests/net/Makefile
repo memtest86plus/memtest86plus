@@ -4,7 +4,7 @@ CFLAGS ?= -O1 -g
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -Wshadow -fno-builtin -DNET_HOSTED -DCONFIG_NETWORKING=1 -DCONFIG_NET_DIAGS=1 -include test_rx.h
 CPPFLAGS += -iquote ../../system/net -I../../system/net -I../../system/net/ipxe -I.
 DRIVER_INCLUDES := -I../../lib
-TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog test_netconsole test_compat test_intel test_intel_rxless test_lifecycle test_terminal test_realtek test_realtek_rxless test_skge test_skge_rxless test_sky2 test_sky2_rxless test_tg3 test_tg3_rxless test_bnxt test_intelx test_intelx_rxless test_marvell test_marvell_rxless test_screen
+TESTS := test_pci test_resources test_dma test_mmio test_config test_config_rxless test_packets test_mtlog test_netconsole test_compat test_intel test_intel_rxless test_lifecycle test_terminal test_realtek test_realtek_rxless test_skge test_skge_rxless test_sky2 test_sky2_rxless test_tg3 test_tg3_rxless test_bnxt test_bnxt_rxless test_intelx test_intelx_rxless test_marvell test_marvell_rxless test_screen
 .PHONY: all check clean sanitize
 # Rebuild fixtures that include production source when those files change.
 $(TESTS): .generated/production.stamp
@@ -108,6 +108,9 @@ test_sky2_rxless: test_sky2.c ../../system/net/drivers/memtest_common.c ../../sy
 
 test_bnxt: test_bnxt.c ../../system/net/drivers/memtest_common.c ../../system/net/dma.c ../../system/net/ipxe/ipxe_compat.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DRIVER_INCLUDES) -Wno-unused-function -Wno-unused-parameter -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
+
+test_bnxt_rxless: test_bnxt.c ../../system/net/drivers/memtest_common.c ../../system/net/dma.c ../../system/net/ipxe/ipxe_compat.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DRIVER_INCLUDES) -DCONFIG_NET_RX=0 -Wno-unused-function -Wno-unused-parameter -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
 
 test_marvell: test_marvell.c ../../system/net/drivers/memtest_common.c ../../system/net/dma.c ../../system/net/ipxe/ipxe_compat.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DRIVER_INCLUDES) -Wno-unused-function -Wno-unused-parameter -ffunction-sections -fdata-sections $(filter %.c,$^) $(DEAD_STRIP) -o $@
