@@ -34,6 +34,12 @@ void hwctrl_init(void)
     }
 }
 
+bool nvram_store(const void *data, uintptr_t size)
+{
+    (void)data; (void)size;
+    return false;
+}
+
 void reboot(void)
 {
     if (efi_rs_table != NULL) {

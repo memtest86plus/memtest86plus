@@ -46,4 +46,14 @@ bool badram_insert(testword_t page, testword_t offset);
  */
 void badram_display(void);
 
+/**
+ * Gets a recorded range (only meaningful in memmap and pages mode).
+ */
+bool badram_get_range(int idx, uint64_t *first, uint64_t *last);
+
+/**
+ * Returns true if separate ranges had to be merged to fit the table.
+ */
+bool badram_ranges_merged(void);
+
 #endif // BADRAM_H

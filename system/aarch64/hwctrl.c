@@ -44,6 +44,12 @@ void hwctrl_init(void)
     }
 }
 
+bool nvram_store(const void *data, uintptr_t size)
+{
+    (void)data; (void)size;
+    return false;
+}
+
 void reboot(void)
 {
     // Prefer PSCI. This only returns if PSCI is unavailable.

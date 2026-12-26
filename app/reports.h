@@ -27,6 +27,11 @@ void save_results_to_usb(void);
 void serial_log_start(void);
 
 /**
+ * Stores the report in a UEFI variable once maxpasses is reached, then reboots.
+ */
+void nvram_report_check(void);
+
+/**
  * Emits the system information block (DMI, IMC, SPD) and enables the
  * periodic log output. Call when the first real test run starts.
  */

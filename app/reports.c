@@ -16,6 +16,7 @@
 #include "usbmsd.h"
 #include "fat32.h"
 
+#include "badram.h"
 #include "config.h"
 
 #include "display.h"
@@ -599,6 +600,7 @@ void serial_log_event(slog_event_t event)
         if (log_max_passes > 0 && pass_num + 1 >= log_max_passes) {
             slog("done", " passes=%i status=%s", pass_num + 1, error_count == 0 ? "pass" : "fail");
             usleep(100 * MILLISEC);  // Let the UART drain the last line.
+            if (enable_nvram_report) return;    // nvram_report_check() reboots.
             reboot();
         }
         break;
@@ -667,4 +669,28 @@ void serial_log_error(const char *type, testword_t page, testword_t offset, test
     slog("error", " type=%s test=%i cpu=%i addr=0x%x%03x expect=0x%x actual=0x%x",
          type, test_num, smp_my_cpu_num(),
          (uintptr_t)page, (uintptr_t)offset, (uintptr_t)expect, (uintptr_t)actual);
+}
+
+void nvram_report_check(void)
+{
+    static char buf[4096];
+
+    if (!enable_nvram_report || pass_num < (log_max_passes > 0 ? log_max_passes : 1)) return;
+
+    int len = format_results(buf, sizeof(buf));
+    buf_end = buf + sizeof(buf) - 1;
+    char *pos = buf + len;
+    uint64_t first, last;
+    int num_ranges = 0;
+    while (badram_get_range(num_ranges, &first, &last)) {
+        pos = buf_printf(pos, "Bad range: 0x%x-0x%x\r\n", (uintptr_t)first, (uintptr_t)last);
+        num_ranges++;
+    }
+    pos = buf_printf(pos, "Bad ranges: %i%s\r\n", num_ranges, badram_ranges_merged() ? " (merged)" : "");
+    // A report without this line has been cut off.
+    pos = buf_printf(pos, "End of report\r\n");
+    if (pos > buf_end) pos = buf_end;
+
+    nvram_store(buf, pos - buf);
+    reboot();
 }

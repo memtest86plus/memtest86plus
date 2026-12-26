@@ -1156,6 +1156,7 @@ void main(void)
 
         start_pass = true;
         if (!dummy_run) {
+            nvram_report_check();
             display_pass_count(pass_num);
             if (error_count == 0) {
                 display_status("Pass   ");

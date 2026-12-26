@@ -16,6 +16,8 @@
 
 #include "io.h"
 #include "memrw.h"
+#include "memsize.h"
+#include "vmem.h"
 
 #include "unistd.h"
 
@@ -52,6 +54,48 @@ void hwctrl_init(void)
     }
 #endif
 }
+
+#if (ARCH_BITS == 64)
+#define NVRAM_STACK_SIZE    32768
+
+static const uint16_t   nvram_name[] = u"Mt86PlusReport";
+static const efi_guid_t nvram_guid   = { 0x5d1f7a42, 0x3c0e, 0x4b7b, { 0x9a, 0x61, 0x6d, 0x74, 0x38, 0x36, 0x70, 0x6c } };
+
+static uint8_t      nvram_stack[NVRAM_STACK_SIZE] __attribute__((aligned(16)));
+static const void   *nvram_data;
+static uintptr_t    nvram_size;
+static efi_status_t nvram_status;
+
+static void nvram_call(void)
+{
+    // Non-volatile, boot service access, runtime access.
+    nvram_status = efi_rs_table->set_variable(nvram_name, &nvram_guid, 7, nvram_size, nvram_data);
+}
+
+bool nvram_store(const void *data, uintptr_t size)
+{
+    if (efi_rs_table == NULL) return false;
+
+    // The firmware expects physical addresses: restore the identity mapping
+    // of the third and fourth GB, which we use for our own windows.
+    for (uintptr_t i = 0; i < 512; i++) {
+        pd2[i] = (SIZE_C(2,GB) + (i << VM_PAGE_SHIFT)) + 0x83;
+        pd3[i] = (SIZE_C(3,GB) + (i << VM_PAGE_SHIFT)) + 0x83;
+    }
+    __asm__ __volatile__ ("movq %%cr3, %%rax; movq %%rax, %%cr3" : : : "rax", "memory");
+
+    nvram_data = data;
+    nvram_size = size;
+    call_on_stack(nvram_call, nvram_stack + NVRAM_STACK_SIZE);
+    return nvram_status == EFI_SUCCESS;
+}
+#else
+bool nvram_store(const void *data, uintptr_t size)
+{
+    (void)data; (void)size;
+    return false;
+}
+#endif
 
 void reboot(void)
 {

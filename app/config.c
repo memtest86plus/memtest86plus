@@ -116,6 +116,7 @@ power_save_t    power_save         = POWER_SAVE_HIGH;
 
 bool            enable_tty         = false;
 bool            enable_tty_log     = false;             // Machine-parseable serial log instead of interactive console
+bool            enable_nvram_report = false;            // Store the report in a UEFI variable and reboot after maxpasses
 int             log_max_passes     = 0;                 // Reboot after N passes in log mode (0 = unlimited)
 uintptr_t       tty_address        = 0x3F8;             // Legacy IO or MMIO Address accepted
 int             tty_baud_rate      = 115200;
@@ -309,6 +310,9 @@ static void parse_option(const char *option, const char *params)
         enable_tty_log = enable_tty;
     } else if (strncmp(option, "maxpasses", 10) == 0) {
         log_max_passes = parse_decimal(params, &params);
+    } else if (strncmp(option, "nvreport", 9) == 0) {
+        enable_nvram_report = true;
+        error_mode = ERROR_MODE_MEMMAP;     // The report lists the bad ranges.
     } else if (strncmp(option, "newline", 7) == 0) {
         tty_new_line = true;
     } else if (strncmp(option, "cpuseqmode", 11) == 0) {

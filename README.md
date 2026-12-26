@@ -263,6 +263,10 @@ recognised:
   * maxpasses=*n*
     * stop after *n* completed passes: emit a final `ev=done` line, then reboot
     * only used in `log` mode; 0 = unlimited (default)
+  * nvreport (x86-64 UEFI only)
+    * after `maxpasses` passes (default 1), store the report in the UEFI
+      variable `Mt86PlusReport-5d1f7a42-3c0e-4b7b-9a61-6d743836706c` and reboot
+    * selects memmap mode, as the report lists the bad ranges
   * testlist=*x,y,z*
     * where *x,y,z* is a list of the numerical values of the tests to run.
     * if specified, the initial test configuration is modified such that only the

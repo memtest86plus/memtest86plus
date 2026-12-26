@@ -36,7 +36,7 @@
 // Constants
 //------------------------------------------------------------------------------
 
-#define MAX_PATTERNS 20
+#define MAX_PATTERNS 50
 #define PATTERNS_SIZE (MAX_PATTERNS + 1)
 
 // DEFAULT_MASK covers a uintptr_t, since that is the testing granularity.
@@ -61,6 +61,7 @@ typedef struct {
 
 static pattern_t    patterns[PATTERNS_SIZE];
 static int          num_patterns = 0;
+static bool         patterns_merged = false;
 
 //------------------------------------------------------------------------------
 // Private Functions
@@ -253,6 +254,7 @@ static int scroll_if_needed(int col, int text_width, int indent)
 void badram_init(void)
 {
     num_patterns = 0;
+    patterns_merged = false;
 
     for (int idx = 0; idx < PATTERNS_SIZE; idx++) {
         patterns[idx].addr = 0u;
@@ -293,6 +295,7 @@ bool badram_insert(testword_t page, testword_t offset)
         // Find the pair that is the cheapest to merge
         // merge_idx will be -1 if num_patterns < 2, but that means MAX_PATTERNS = 0 which is not a valid state anyway
         int merge_idx = cheapest_pair();
+        patterns_merged = true;
 
         pattern_t combined = combined_pattern(merge_idx, merge_idx + 1);
 
@@ -368,4 +371,17 @@ void badram_display(void)
       default:
         break;
     }
+}
+
+bool badram_get_range(int idx, uint64_t *first, uint64_t *last)
+{
+    if (idx >= num_patterns) return false;
+    *first = patterns[idx].addr;
+    *last  = patterns[idx].mask + sizeof(uintptr_t) - 1;
+    return true;
+}
+
+bool badram_ranges_merged(void)
+{
+    return patterns_merged;
 }

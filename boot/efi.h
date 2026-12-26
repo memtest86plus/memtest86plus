@@ -221,7 +221,7 @@ typedef struct {
     unsigned long       convert_pointer;
     unsigned long       get_variable;
     unsigned long       get_next_variable;
-    unsigned long       set_variable;
+    efi_status_t        (efiapi *set_variable)(const uint16_t *, const efi_guid_t *, uint32_t, uintn_t, const void *);
     unsigned long       get_next_high_mono_count;
     efi_status_t        (efiapi *reset_system)(int, int, int);
     unsigned long       update_capsule;
