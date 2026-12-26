@@ -31,6 +31,7 @@
 #define APIC_TICKS_50mS     178977      // APIC clock is 3.579545MHz
 #define PM_TIMER_MASK       0xFFFFFF    // PM timer is 24 or 32 bits wide
 #define PM_TIMER_MAX_LOOPS  1000000
+#define PIT_MAX_LOOPS       1000000     // at least 0.5us per port read, so 500ms or more
 
 //------------------------------------------------------------------------------
 // Private Functions
@@ -86,15 +87,28 @@ static void correct_tsc(void)
     loops = 0;
     do {
         loops++;
-    } while ((inb(0x61) & 0x20) == 0);
+    } while ((inb(0x61) & 0x20) == 0 && loops <= PIT_MAX_LOOPS);
 
     rdtscl(end_time);
 
     run_time = end_time - start_time;
 
     // Make sure we have a credible result
-    if (loops >= 4 && run_time >= 50000) {
+    if (loops >= 4 && loops <= PIT_MAX_LOOPS && run_time >= 50000) {
        clks_per_msec = run_time / 50;
+       return;
+    }
+
+    // Recent Intel chipsets may stop both timers (8254 clock gating). Their CPUs report the TSC frequency:
+    // leaf 0x15 as crystal clock (Hz) * EBX / EAX, leaf 0x16 as the base frequency in MHz.
+    uint32_t eax, ebx, ecx, edx;
+    if (cpuid_info.vendor_id.str[0] != 'G' || cpuid_info.max_cpuid < 0x15) return;
+    cpuid(0x15, 0, &eax, &ebx, &ecx, &edx);
+    if (eax != 0 && ebx != 0 && ecx != 0) {
+        clks_per_msec = (uint32_t)((uint64_t)(ecx / 1000) * ebx / eax);
+    } else if (cpuid_info.max_cpuid >= 0x16) {
+        cpuid(0x16, 0, &eax, &ebx, &ecx, &edx);
+        if ((eax & 0xffff) != 0) clks_per_msec = (eax & 0xffff) * 1000;
     }
 }
 #elif defined(__loongarch_lp64)
