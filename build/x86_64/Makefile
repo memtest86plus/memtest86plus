@@ -57,6 +57,8 @@ SYS_OBJS = system/acpi.o \
            system/x86/i2c.o \
            system/x86/membw.o \
            system/x86/memctrl.o \
+           system/x86/netdrv_realtek.o \
+           system/x86/netlog.o \
            system/x86/simd.o \
            system/x86/temperature.o \
            system/x86/vmem.o

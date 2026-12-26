@@ -263,6 +263,11 @@ recognised:
   * maxpasses=*n*
     * stop after *n* completed passes: emit a final `ev=done` line, then reboot
     * only used in `log` mode; 0 = unlimited (default)
+  * netlog=*own MAC,own IP,next hop MAC,destination IP,VLAN,tag* (x86-64, Realtek RTL8168/8111/8125)
+    * sends the lines of the serial log as UDP packets to port 6580, each
+      preceded by the tag; works with and without `log`
+    * MACs, IPs and the VLAN (`0000` = none) are lower case hex digits without
+      separators
   * testlist=*x,y,z*
     * where *x,y,z* is a list of the numerical values of the tests to run.
     * if specified, the initial test configuration is modified such that only the

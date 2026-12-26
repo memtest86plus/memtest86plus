@@ -3,6 +3,12 @@
 
 #include "cpuinfo.h"
 #include "tsc.h"
+#ifdef __x86_64__
+#include "netlog.h"
+#else
+#define netlog_is_running() false
+#define netlog_send(line)
+#endif
 #include "heap.h"
 #include "hwctrl.h"
 #include "memctrl.h"
@@ -12,6 +18,7 @@
 #include "smbios.h"
 #include "smp.h"
 #include "spd.h"
+#include "temperature.h"
 #include "usbhcd.h"
 #include "usbmsd.h"
 #include "fat32.h"
@@ -44,6 +51,7 @@
 #define MILLISEC    1000
 
 #define SERIAL_LOG_INTERVAL     10  // Seconds between serial log progress lines.
+#define NETLOG_INTERVAL         5   // The same with netlog.
 
 #if defined(__x86_64__)
 #define SLOG_ARCH   "x64"
@@ -379,7 +387,8 @@ static void slog_end(char *pos)
     *pos++ = '\r';
     *pos++ = '\n';
     *pos   = '\0';
-    tty_send_string(slog_buf);
+    if (enable_tty_log) tty_send_string(slog_buf);
+    netlog_send(slog_buf);
 }
 
 // Emit a complete log line in one call.
@@ -521,7 +530,10 @@ void serial_log_start(void)
 
 void serial_log_run_start(void)
 {
-    if (!enable_tty_log) return;
+    if (!enable_tty_log && !netlog_is_running()) return;
+    if (log_start_time == 0 && clks_per_msec > 0) {
+        log_start_time = get_tsc();
+    }
 
     rtc_time_t now;
     if (rtc_get_time(&now)) {
@@ -598,7 +610,7 @@ void serial_log_event(slog_event_t event)
         // Hooked before main() increments pass_num, so completed passes = pass_num + 1.
         if (log_max_passes > 0 && pass_num + 1 >= log_max_passes) {
             slog("done", " passes=%i status=%s", pass_num + 1, error_count == 0 ? "pass" : "fail");
-            usleep(100 * MILLISEC);  // Let the UART drain the last line.
+            usleep(100 * MILLISEC);  // Let the UART and the network card drain the last line.
             reboot();
         }
         break;
@@ -637,7 +649,7 @@ void serial_log_tick(void)
 
     uint64_t now = get_tsc();
     if (now < next_log_time) return;
-    next_log_time = now + SERIAL_LOG_INTERVAL * 1000 * (uint64_t)clks_per_msec;
+    next_log_time = now + (netlog_is_running() ? NETLOG_INTERVAL : SERIAL_LOG_INTERVAL) * 1000 * (uint64_t)clks_per_msec;
 
     // The screen's progress, from the display's tick counters.
     pass_type_t pass_type = (pass_num == 0) ? FAST_PASS : FULL_PASS;
@@ -652,10 +664,14 @@ void serial_log_tick(void)
         return;
     }
 
-    slog("tick", " pass=%i pass_pct=%i test=%i test_pct=%i errors=%u",
-         pass_num, slog_pct(pass_ticks, ticks_per_pass[pass_type]),
-         test_num, slog_pct(test_ticks, ticks_per_test[pass_type][test_num]),
-         (uintptr_t)error_count);
+    char *pos = slog_begin("tick");
+    pos = buf_printf(pos, " pass=%i pass_pct=%i test=%i test_pct=%i errors=%u",
+                     pass_num, slog_pct(pass_ticks, ticks_per_pass[pass_type]),
+                     test_num, slog_pct(test_ticks, ticks_per_test[pass_type][test_num]),
+                     (uintptr_t)error_count);
+    int temp = get_cpu_temp();
+    if (temp != TEMP_INVALID) pos = buf_printf(pos, " temp=%i", temp);
+    slog_end(pos);
 }
 
 void serial_log_error(const char *type, testword_t page, testword_t offset, testword_t expect, testword_t actual)

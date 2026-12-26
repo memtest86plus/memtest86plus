@@ -16,6 +16,9 @@
 
 #include "io.h"
 #include "memrw.h"
+#if (ARCH_BITS == 64)
+#include "netlog.h"
+#endif
 
 #include "unistd.h"
 
@@ -55,6 +58,9 @@ void hwctrl_init(void)
 
 void reboot(void)
 {
+#if (ARCH_BITS == 64)
+    netlog_stop();
+#endif
     // Use cf9 method as first try
     uint8_t cf9 = inb(0xcf9) & ~6;
     outb(cf9|2, 0xcf9); // Request hard reset

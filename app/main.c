@@ -33,6 +33,9 @@
 #include "pmem.h"
 #include "memctrl.h"
 #include "memsize.h"
+#ifdef __x86_64__
+#include "netlog.h"
+#endif
 #include "pci.h"
 #include "screen.h"
 #include "serial.h"
@@ -443,6 +446,10 @@ static void global_init(void)
     // tables. So do not access those data structures after this point.
 
     keyboard_init();
+
+#ifdef __x86_64__
+    netlog_start();
+#endif
 
     // Later allocations must not alter the memory map.
     heap_reserve_runtime();

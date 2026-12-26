@@ -40,6 +40,9 @@
 #include "tests.h"
 
 #include "config.h"
+#ifdef __x86_64__
+#include "netlog.h"
+#endif
 
 //------------------------------------------------------------------------------
 // Constants
@@ -309,6 +312,10 @@ static void parse_option(const char *option, const char *params)
         enable_tty_log = enable_tty;
     } else if (strncmp(option, "maxpasses", 10) == 0) {
         log_max_passes = parse_decimal(params, &params);
+#ifdef __x86_64__
+    } else if (strncmp(option, "netlog", 7) == 0) {
+        netlog_configure(params);
+#endif
     } else if (strncmp(option, "newline", 7) == 0) {
         tty_new_line = true;
     } else if (strncmp(option, "cpuseqmode", 11) == 0) {
