@@ -21,7 +21,7 @@ jobs:
       matrix:
         compiler: [gcc]
         os: [ubuntu-22.04, ubuntu-24.04]
-        arch: [i586, x86_64, la64, aarch64]
+        arch: [i386, i586, x86_64, la64, aarch64]
 
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +47,9 @@ jobs:
       - name: Clean up
         working-directory: ./
         run: |
-          if [ ${{ matrix.arch }} == 'i586' ]; then
+          if [ ${{ matrix.arch }} == 'i386' ]; then
+            cd build/i386
+          elif [ ${{ matrix.arch }} == 'i586' ]; then
             cd build/i586
           elif [ ${{ matrix.arch }} == 'x86_64' ]; then
             cd build/x86_64
@@ -61,7 +63,12 @@ jobs:
       - name: Build
         working-directory: ./
         run: |
-          if [ ${{ matrix.arch }} == 'i586' ]; then
+          if [ ${{ matrix.arch }} == 'i386' ]; then
+            cd build/i386
+            make -j 2 CC="${{matrix.compiler}}" dos
+            make -j 2 CC="${{matrix.compiler}}" lite-dos
+            exit 0
+          elif [ ${{ matrix.arch }} == 'i586' ]; then
             cd build/i586
           elif [ ${{ matrix.arch }} == 'x86_64' ]; then
             cd build/x86_64
