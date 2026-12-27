@@ -57,6 +57,23 @@ bool __sync_bool_compare_and_swap_1(volatile void *ptr, uint8_t old_val, uint8_t
     return true;
 }
 
+uint32_t __sync_sub_and_fetch_4(volatile void *ptr, uint32_t val)
+{
+    volatile uint32_t *p = ptr;
+
+    if (i386_caps & CAP_486) {
+        uint32_t prev = -val;
+        __asm__ __volatile__ ("lock xaddl %0, %1"
+            : "+r" (prev),
+              "+m" (*p)
+            :
+            : "memory"
+        );
+        return prev - val;
+    }
+    return *p -= val;
+}
+
 // gcc drops 'weak' when it calls this, so only the first three arguments can be used.
 
 bool __atomic_compare_exchange_4(volatile void *ptr, void *expected, uint32_t desired, bool weak, int success,
