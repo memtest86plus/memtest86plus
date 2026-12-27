@@ -99,8 +99,8 @@ static void correct_tsc(void)
        return;
     }
 
-    // Recent Intel chipsets may stop both timers (8254 clock gating). Their CPUs report the TSC frequency:
-    // leaf 0x15 as crystal clock (Hz) * EBX / EAX, leaf 0x16 as the base frequency in MHz.
+    // Both timers may be stopped (clock gating): use the TSC frequency from
+    // CPUID, leaf 0x15 (crystal clock * EBX / EAX) or 0x16 (base MHz).
     uint32_t eax, ebx, ecx, edx;
     if (cpuid_info.vendor_id.str[0] != 'G' || cpuid_info.max_cpuid < 0x15) return;
     cpuid(0x15, 0, &eax, &ebx, &ecx, &edx);
