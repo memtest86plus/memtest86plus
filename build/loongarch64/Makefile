@@ -25,7 +25,10 @@ else
 endif
 
 CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow -march=loongarch64 -DARCH_BITS=64 \
-         -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden
+         -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden \
+         -ffunction-sections -fdata-sections
+
+LDFLAGS = --gc-sections
 
 ifeq ($(DEBUG), 1)
   CFLAGS+=-ggdb3 -DDEBUG_GDB
@@ -203,8 +206,8 @@ FORCE:
 # then link it dynamically so I have full relocation information.
 
 memtest_shared: $(OBJS) $(MS_LDS) Makefile
-	$(LD) --warn-common -static -T $(MS_LDS) -o $@ $(OBJS) && \
-	$(LD) -shared -Bsymbolic -T $(MS_LDS) -o $@ $(OBJS)
+	$(LD) $(LDFLAGS) --warn-common -static -T $(MS_LDS) -o $@ $(OBJS) && \
+	$(LD) $(LDFLAGS) -shared -Bsymbolic -T $(MS_LDS) -o $@ $(OBJS)
 
 memtest_shared.bin: memtest_shared
 	$(OBJCOPY) -O binary -R .eh_frame -R .comment $< memtest_shared.bin

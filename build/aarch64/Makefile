@@ -20,9 +20,9 @@ endif
 
 CFLAGS = -std=gnu11 -Wall -Wextra -Wshadow -march=armv8-a -DARCH_BITS=64 \
          -fpic -fno-builtin -ffreestanding -fomit-frame-pointer -fno-stack-protector -fvisibility=hidden \
-         -mno-outline-atomics
+         -mno-outline-atomics -ffunction-sections -fdata-sections
 
-LDFLAGS = -z max-page-size=4096
+LDFLAGS = -z max-page-size=4096 --gc-sections
 
 ifeq ($(DEBUG), 1)
   CFLAGS+=-ggdb3 -DDEBUG_GDB
