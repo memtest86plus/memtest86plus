@@ -35,6 +35,8 @@ else
   MS_LDS=ldscripts/memtest_shared.lds
 endif
 
+CFLAGS += $(EXTRA_CFLAGS)
+
 INC_DIRS = -I../../boot -I../../system -I ../../system/imc -I../../system/aarch64 -I../../lib -I../../tests -I../../app -Iapp
 
 SYS_OBJS = system/acpi.o \
