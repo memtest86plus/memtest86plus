@@ -530,6 +530,74 @@ static void net_report_compat_fault(net_runtime_t *r, const char *where)
 }
 #endif
 
+#if defined(TEST_GUARD_CORRUPTION) && !defined(NET_HOSTED)
+#define NET_FAULT_DELAY_MS 5000
+#define NET_FAULT_VARIANTS 10
+
+static unsigned net_fault_variant(void)
+{
+    static unsigned variant;
+    static bool selected;
+    if (!selected) {
+        variant = (unsigned)(get_tsc() % NET_FAULT_VARIANTS);
+        selected = true;
+    }
+    return variant;
+}
+
+static struct ipxe_compat_context *net_fault_active_compat(net_runtime_t *r)
+{
+    for (unsigned i = 0; i < NET_MAX_TARGETS; i++) {
+        if (r->compat[i].magic == IPXE_COMPAT_CONTEXT_MAGIC && r->compat[i].iface) {
+            return &r->compat[i];
+        }
+    }
+    return &r->compat[0];
+}
+
+static void net_fault_corrupt_compat(net_runtime_t *r, unsigned variant)
+{
+    struct ipxe_compat_context *ctx = net_fault_active_compat(r);
+    switch (variant) {
+    case 3: /* magic, matching target */
+        ctx->magic ^= 1;
+        break;
+    case 4: /* tail magic, matching target */
+        ctx->tail_magic ^= 1;
+        break;
+    case 5: /* phys count, matching target */
+        ctx->phys_count = IPXE_COMPAT_PHYS_MAX + 1;
+        break;
+    case 6: /* magic, non-matching target */
+        ctx->magic ^= 1;
+        ctx->iface = (struct net_interface *)(uintptr_t)0x5a5a;
+        break;
+    default: /* tail magic, no target */
+        ctx->tail_magic ^= 1;
+        ctx->iface = NULL;
+        break;
+    }
+}
+
+static void net_fault_corrupt_midrun(net_runtime_t *r, unsigned variant)
+{
+    if (variant == 0) {
+        r->compat_guard_before ^= 1;
+    } else if (variant == 1) {
+        r->compat_guard_after ^= 1;
+    } else if (variant == 2) {
+        if (r->count) {
+            net_interface_t *n = (net_interface_t *)r->interfaces[0];
+            if (n->guard_offset) {
+                net_guard_words(n)[0] = 0;
+            }
+        }
+    } else {
+        net_fault_corrupt_compat(r, variant);
+    }
+}
+#endif
+
 static void net_guard_fail(net_runtime_t *r, const char *where, bool compat)
 {
     if (!r) {
@@ -571,6 +639,9 @@ static void net_guard_report(net_runtime_t *r)
     {
         printf(NET_STATUS_GUARD_ROW, 0, "netconsole: guard failure: %s", r->guard_message);
     }
+#if defined(TEST_GUARD_CORRUPTION) && !defined(NET_HOSTED)
+    printf(0, 66, "v=%u", net_fault_variant());
+#endif
 #endif
 }
 
@@ -622,6 +693,42 @@ static bool net_runtime_guard_ok(net_runtime_t *r)
     }
     return true;
 }
+
+#if defined(TEST_GUARD_CORRUPTION) && !defined(NET_HOSTED)
+static void net_fault_init(net_runtime_t *r)
+{
+    unsigned variant = net_fault_variant();
+    if (variant == 8) {
+        r->compat_guard_before ^= 1;
+        (void)net_runtime_guard_ok(r);
+    } else if (variant == 9) {
+        net_fault_corrupt_compat(r, 3);
+        (void)net_runtime_guard_ok(r);
+    }
+}
+
+static void net_fault_poll(net_runtime_t *r)
+{
+    static bool started;
+    static uint64_t start;
+    static bool injected;
+    unsigned variant = net_fault_variant();
+    if (variant >= 8 || injected) {
+        return;
+    }
+    uint64_t now = net_now();
+    if (!started) {
+        started = true;
+        start = now;
+        return;
+    }
+    if (now - start < NET_FAULT_DELAY_MS) {
+        return;
+    }
+    injected = true;
+    net_fault_corrupt_midrun(r, variant);
+}
+#endif
 
 static bool net_runtime_check(net_runtime_t *r, net_interface_t *n, const char *phase)
 {
@@ -1093,6 +1200,9 @@ void net_init(void)
         }
         /* Every reservation remains excluded, including failed/quarantined hardware. */
     }
+#if defined(TEST_GUARD_CORRUPTION) && !defined(NET_HOSTED)
+    net_fault_init(r);
+#endif
     return;
 guard_abort:
     net_skip_remaining(cfg, i + 1);
@@ -1452,6 +1562,9 @@ void net_poll(int cpu)
     if (!r || __atomic_load_n(&r->suspended, __ATOMIC_ACQUIRE)) {
         return;
     }
+#if defined(TEST_GUARD_CORRUPTION) && !defined(NET_HOSTED)
+    net_fault_poll(r);
+#endif
     if (__atomic_load_n(&r->guard_failed, __ATOMIC_ACQUIRE)) {
         net_guard_report(r);
         return;
