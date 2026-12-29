@@ -433,13 +433,13 @@ static void global_init(void)
 
     timers_init();
 
-    membw_init();
-
     smbios_init();
 
     badram_init();
 
     config_init();
+
+    membw_init();
 
     splash_start();
 
