@@ -192,6 +192,7 @@ static void common_err(error_type_t type, uintptr_t addr, testword_t good, testw
     bool new_header = (error_count == 0 && error_count_cecc == 0) || (error_mode != last_error_mode);
     if (new_header) {
         clear_message_area();
+        enable_temp_ram = false;    // the SPD list is gone
         badram_init();
         listed_errors = 0;
     }
