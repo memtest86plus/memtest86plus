@@ -433,8 +433,6 @@ static void global_init(void)
 
     timers_init();
 
-    membw_init();
-
     smbios_init();
 
     badram_init();
@@ -478,6 +476,8 @@ static void global_init(void)
     // Later allocations must not alter the memory map.
     heap_reserve_runtime();
 
+    membw_init();
+    
     display_init();
 
     error_init();

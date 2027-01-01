@@ -209,7 +209,7 @@ recognised:
   * nodimmdecode
     * disables the attribution of errors to DIMM slots
   * nosm
-    * disables SMBUS/SPD parsing, DMI decoding and memory benchmark
+    * disables SMBUS/SPD parsing and DMI decoding
   * nospdcrc
     * disables SPD checksum/CRC verification
   * nomch
