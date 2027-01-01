@@ -439,8 +439,6 @@ static void global_init(void)
 
     config_init();
 
-    membw_init();
-
     splash_start();
 
     splash_status("Reading memory configuration...");
@@ -478,6 +476,8 @@ static void global_init(void)
     // Later allocations must not alter the memory map.
     heap_reserve_runtime();
 
+    membw_init();
+    
     display_init();
 
     error_init();
